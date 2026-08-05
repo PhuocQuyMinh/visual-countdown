@@ -1,5 +1,14 @@
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  ChangeEvent,
+  PointerEvent as ReactPointerEvent
+} from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import './assets/main.css'
 
 import { useAudioTrack } from './hooks/useAudioTrack'
@@ -7,8 +16,9 @@ import { useCountdown } from './hooks/useCountdown'
 import { useTickSound } from './hooks/useTickSound'
 import { formatCountdown } from './utils/time'
 
-const DEFAULT_MINUTES = 4
-const DEFAULT_SECONDS = 0
+type TimerStatus = 'idle' | 'running' | 'paused' | 'finished'
+type QuestionTextAlign = 'left' | 'center' | 'right'
+type AudioKind = 'tick' | 'background' | 'finish'
 
 type CountdownBox = {
   left: number
@@ -23,9 +33,63 @@ type QuestionBox = {
   width: number
 }
 
-type QuestionTextAlign = 'left' | 'center' | 'right'
+type AppSettings = {
+  minutes: number
+  seconds: number
 
-type CountdownInteractionState = {
+  questionText: string
+  questionVisible: boolean
+  questionFontSize: number
+  questionFontFamily: string
+  questionTextAlign: QuestionTextAlign
+  questionTextColor: string
+  questionBackgroundColor: string
+  questionBackgroundOpacity: number
+  questionBox: QuestionBox
+
+  countdownBox: CountdownBox
+
+  backgroundImage: string | null
+  backgroundName: string
+  backgroundDarkness: number
+  backgroundBlur: number
+
+  tickSound: string | null
+  tickSoundName: string
+  tickEnabled: boolean
+  tickVolume: number
+
+  backgroundMusic: string | null
+  backgroundMusicName: string
+  backgroundMusicEnabled: boolean
+  backgroundMusicVolume: number
+
+  finishSound: string | null
+  finishSoundName: string
+  finishSoundEnabled: boolean
+  finishSoundVolume: number
+}
+
+type TimerSnapshot = {
+  remainingTime: number
+  status: TimerStatus
+}
+
+type ChannelMessage =
+  | { type: 'SYNC_REQUEST' }
+  | { type: 'SETTINGS_UPDATE'; settings: AppSettings }
+  | { type: 'LAYOUT_UPDATE'; settings: AppSettings }
+  | { type: 'TIMER_STATE'; snapshot: TimerSnapshot }
+  | {
+      type: 'COMMAND'
+      command: 'start' | 'pause' | 'resume' | 'reset'
+      duration?: number
+    }
+  | { type: 'PREVIEW_AUDIO'; kind: AudioKind }
+  | { type: 'STOP_AUDIO'; kind: AudioKind }
+  | { type: 'CENTER_COUNTDOWN' }
+
+type CountdownInteraction = {
   mode: 'move' | 'resize'
   pointerId: number
   startX: number
@@ -33,13 +97,15 @@ type CountdownInteractionState = {
   startBox: CountdownBox
 }
 
-type QuestionInteractionState = {
+type QuestionInteraction = {
   pointerId: number
   startX: number
   startY: number
   startBox: QuestionBox
 }
 
+const CHANNEL_NAME = 'visual-countdown-sync'
+const DEFAULT_DURATION = 4 * 60 * 1000
 const MIN_COUNTDOWN_WIDTH = 240
 const MIN_COUNTDOWN_HEIGHT = 110
 const MIN_QUESTION_WIDTH = 260
@@ -57,78 +123,702 @@ const QUESTION_FONTS = [
   { label: 'Courier New', value: '"Courier New", monospace' }
 ]
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max))
-}
+const DEFAULT_SETTINGS: AppSettings = {
+  minutes: 4,
+  seconds: 0,
 
-function App(): React.JSX.Element {
-  const countdownScreenRef = useRef<HTMLElement | null>(null)
-  const countdownInteractionRef =
-    useRef<CountdownInteractionState | null>(null)
-  const questionInteractionRef =
-    useRef<QuestionInteractionState | null>(null)
-
-  const [minutes, setMinutes] = useState(DEFAULT_MINUTES)
-  const [seconds, setSeconds] = useState(DEFAULT_SECONDS)
-
-  const [questionText, setQuestionText] = useState(
-    'NỘI DUNG CÂU HỎI HIỂN THỊ TẠI ĐÂY'
-  )
-  const [questionVisible, setQuestionVisible] = useState(true)
-  const [questionFontSize, setQuestionFontSize] = useState(36)
-  const [questionFontFamily, setQuestionFontFamily] = useState(
-    QUESTION_FONTS[0].value
-  )
-  const [questionTextAlign, setQuestionTextAlign] =
-    useState<QuestionTextAlign>('center')
-  const [questionTextColor, setQuestionTextColor] = useState('#ffffff')
-  const [questionBackgroundColor, setQuestionBackgroundColor] =
-    useState('#000000')
-  const [questionBackgroundOpacity, setQuestionBackgroundOpacity] =
-    useState(35)
-  const [questionBox, setQuestionBox] = useState<QuestionBox>({
+  questionText: 'NỘI DUNG CÂU HỎI HIỂN THỊ TẠI ĐÂY',
+  questionVisible: true,
+  questionFontSize: 36,
+  questionFontFamily: QUESTION_FONTS[0].value,
+  questionTextAlign: 'center',
+  questionTextColor: '#ffffff',
+  questionBackgroundColor: '#000000',
+  questionBackgroundOpacity: 35,
+  questionBox: {
     left: 80,
     top: 34,
     width: 760
-  })
+  },
 
-  const [countdownBox, setCountdownBox] = useState<CountdownBox>({
+  countdownBox: {
     left: 100,
     top: 180,
     width: 560,
     height: 230
+  },
+
+  backgroundImage: null,
+  backgroundName: '',
+  backgroundDarkness: 35,
+  backgroundBlur: 0,
+
+  tickSound: null,
+  tickSoundName: '',
+  tickEnabled: true,
+  tickVolume: 65,
+
+  backgroundMusic: null,
+  backgroundMusicName: '',
+  backgroundMusicEnabled: true,
+  backgroundMusicVolume: 35,
+
+  finishSound: null,
+  finishSoundName: '',
+  finishSoundEnabled: true,
+  finishSoundVolume: 80
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
+function hexWithOpacity(hex: string, opacity: number): string {
+  const alpha = Math.round((clamp(opacity, 0, 100) / 100) * 255)
+    .toString(16)
+    .padStart(2, '0')
+
+  return `${hex}${alpha}`
+}
+
+function getMode(): 'settings' | 'presentation' {
+  return new URLSearchParams(window.location.search).get('mode') === 'settings'
+    ? 'settings'
+    : 'presentation'
+}
+
+function SettingsWindow(): React.JSX.Element {
+  const channelRef = useRef<BroadcastChannel | null>(null)
+  const hasMountedRef = useRef(false)
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS)
+
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const [timerSnapshot, setTimerSnapshot] = useState<TimerSnapshot>({
+    remainingTime: DEFAULT_DURATION,
+    status: 'idle'
   })
 
-  const [backgroundImage, setBackgroundImage] = useState<string | null>(null)
-  const [backgroundName, setBackgroundName] = useState('')
-  const [backgroundDarkness, setBackgroundDarkness] = useState(35)
-  const [backgroundBlur, setBackgroundBlur] = useState(0)
   const [backgroundError, setBackgroundError] = useState('')
-
-  const [tickSound, setTickSound] = useState<string | null>(null)
-  const [tickSoundName, setTickSoundName] = useState('')
-  const [tickEnabled, setTickEnabled] = useState(true)
-  const [tickVolume, setTickVolume] = useState(65)
-  const [audioError, setAudioError] = useState('')
-
-  const [backgroundMusic, setBackgroundMusic] = useState<string | null>(null)
-  const [backgroundMusicName, setBackgroundMusicName] = useState('')
-  const [backgroundMusicEnabled, setBackgroundMusicEnabled] = useState(true)
-  const [backgroundMusicVolume, setBackgroundMusicVolume] = useState(35)
+  const [tickError, setTickError] = useState('')
   const [musicError, setMusicError] = useState('')
-
-  const [finishSound, setFinishSound] = useState<string | null>(null)
-  const [finishSoundName, setFinishSoundName] = useState('')
-  const [finishSoundEnabled, setFinishSoundEnabled] = useState(true)
-  const [finishSoundVolume, setFinishSoundVolume] = useState(80)
-  const [finishSoundError, setFinishSoundError] = useState('')
+  const [finishError, setFinishError] = useState('')
 
   const selectedDuration = useMemo(() => {
-    const safeMinutes = Math.max(0, minutes)
-    const safeSeconds = Math.min(59, Math.max(0, seconds))
+    return (
+      Math.max(0, settings.minutes) * 60 +
+      clamp(settings.seconds, 0, 59)
+    ) * 1000
+  }, [settings.minutes, settings.seconds])
 
-    return (safeMinutes * 60 + safeSeconds) * 1000
-  }, [minutes, seconds])
+  const patchSettings = useCallback(
+    (patch: Partial<AppSettings>): void => {
+      setSettings((current) => {
+        const nextSettings = {
+          ...current,
+          ...patch
+        }
+
+        settingsRef.current = nextSettings
+        return nextSettings
+      })
+    },
+    []
+  )
+
+  const postMessage = useCallback((message: ChannelMessage): void => {
+    channelRef.current?.postMessage(message)
+  }, [])
+
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
+  useEffect(() => {
+    const channel = new BroadcastChannel(CHANNEL_NAME)
+    channelRef.current = channel
+
+    channel.onmessage = (event: MessageEvent<ChannelMessage>) => {
+      const message = event.data
+
+      if (message.type === 'SYNC_REQUEST') {
+        channel.postMessage({
+          type: 'SETTINGS_UPDATE',
+          settings: settingsRef.current
+        } satisfies ChannelMessage)
+      }
+
+      if (message.type === 'TIMER_STATE') {
+        setTimerSnapshot(message.snapshot)
+      }
+
+      if (message.type === 'LAYOUT_UPDATE') {
+        settingsRef.current = message.settings
+        setSettings(message.settings)
+      }
+    }
+
+    channel.postMessage({
+      type: 'SETTINGS_UPDATE',
+      settings: settingsRef.current
+    } satisfies ChannelMessage)
+
+    return () => {
+      channel.close()
+      channelRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
+    }
+
+    postMessage({
+      type: 'SETTINGS_UPDATE',
+      settings
+    })
+  }, [postMessage, settings])
+
+  const selectBackground = async (): Promise<void> => {
+    try {
+      setBackgroundError('')
+      const file = await window.countdownAPI.selectBackgroundImage()
+
+      if (file) {
+        patchSettings({
+          backgroundImage: file.dataUrl,
+          backgroundName: file.name
+        })
+      }
+    } catch (error) {
+      console.error(error)
+      setBackgroundError('Không thể đọc ảnh background.')
+    }
+  }
+
+  const selectAudio = async (kind: AudioKind): Promise<void> => {
+    try {
+      const file = await window.countdownAPI.selectAudioFile()
+
+      if (!file) {
+        return
+      }
+
+      if (kind === 'tick') {
+        setTickError('')
+        patchSettings({
+          tickSound: file.dataUrl,
+          tickSoundName: file.name
+        })
+      }
+
+      if (kind === 'background') {
+        setMusicError('')
+        patchSettings({
+          backgroundMusic: file.dataUrl,
+          backgroundMusicName: file.name
+        })
+      }
+
+      if (kind === 'finish') {
+        setFinishError('')
+        patchSettings({
+          finishSound: file.dataUrl,
+          finishSoundName: file.name
+        })
+      }
+    } catch (error) {
+      console.error(error)
+
+      if (kind === 'tick') {
+        setTickError('Không thể đọc tick sound.')
+      }
+
+      if (kind === 'background') {
+        setMusicError('Không thể đọc nhạc nền.')
+      }
+
+      if (kind === 'finish') {
+        setFinishError('Không thể đọc âm báo hết giờ.')
+      }
+    }
+  }
+
+  const sendCommand = (
+    command: 'start' | 'pause' | 'resume' | 'reset'
+  ): void => {
+    postMessage({
+      type: 'COMMAND',
+      command,
+      duration: selectedDuration
+    })
+  }
+
+  return (
+    <main className="settings-app">
+      <header className="settings-header">
+        <div>
+          <h1>Visual Countdown</h1>
+          <p>Popup điều khiển</p>
+        </div>
+
+        <span className={`status-badge status-${timerSnapshot.status}`}>
+          {timerSnapshot.status}
+        </span>
+      </header>
+
+      <section className="settings-toolbar">
+        <button
+          type="button"
+          onClick={() => {
+            void window.countdownAPI.focusPresentation()
+          }}
+        >
+          Mở màn hình chiếu
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            void window.countdownAPI.togglePresentationFullscreen()
+          }}
+        >
+          Toàn màn hình
+        </button>
+      </section>
+
+      <section className="setting-section">
+        <div className="section-title-row">
+          <h2>Câu hỏi</h2>
+
+          <label className="switch-control">
+            <input
+              type="checkbox"
+              checked={settings.questionVisible}
+              onChange={(event) => {
+                patchSettings({ questionVisible: event.target.checked })
+              }}
+            />
+            <span className="switch-slider" />
+          </label>
+        </div>
+
+        <textarea
+          className="question-input"
+          rows={4}
+          value={settings.questionText}
+          placeholder="Nhập nội dung câu hỏi..."
+          onChange={(event) => {
+            patchSettings({ questionText: event.target.value })
+          }}
+        />
+
+        <label className="select-setting">
+          <span>Font chữ</span>
+
+          <select
+            value={settings.questionFontFamily}
+            onChange={(event) => {
+              patchSettings({ questionFontFamily: event.target.value })
+            }}
+          >
+            {QUESTION_FONTS.map((font) => (
+              <option key={font.label} value={font.value}>
+                {font.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="text-align-setting">
+          <span>Căn chữ trong khung</span>
+
+          <div className="text-align-buttons">
+            {(['left', 'center', 'right'] as QuestionTextAlign[]).map(
+              (alignment) => (
+                <button
+                  key={alignment}
+                  type="button"
+                  className={
+                    settings.questionTextAlign === alignment
+                      ? 'active'
+                      : ''
+                  }
+                  onClick={() => {
+                    patchSettings({ questionTextAlign: alignment })
+                  }}
+                >
+                  {alignment === 'left' && 'Trái'}
+                  {alignment === 'center' && 'Giữa'}
+                  {alignment === 'right' && 'Phải'}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        <div className="color-settings">
+          <label>
+            <span>Màu chữ</span>
+            <input
+              type="color"
+              value={settings.questionTextColor}
+              onChange={(event) => {
+                patchSettings({ questionTextColor: event.target.value })
+              }}
+            />
+          </label>
+
+          <label>
+            <span>Màu nền khung</span>
+            <input
+              type="color"
+              value={settings.questionBackgroundColor}
+              onChange={(event) => {
+                patchSettings({
+                  questionBackgroundColor: event.target.value
+                })
+              }}
+            />
+          </label>
+        </div>
+
+        <RangeSetting
+          id="question-font-size"
+          label="Cỡ chữ"
+          value={settings.questionFontSize}
+          min={18}
+          max={100}
+          suffix="px"
+          onChange={(value) => {
+            patchSettings({ questionFontSize: value })
+          }}
+        />
+
+        <RangeSetting
+          id="question-opacity"
+          label="Độ trong nền khung"
+          value={settings.questionBackgroundOpacity}
+          min={0}
+          max={100}
+          suffix="%"
+          onChange={(value) => {
+            patchSettings({ questionBackgroundOpacity: value })
+          }}
+        />
+
+        <RangeSetting
+          id="question-width"
+          label="Chiều rộng khung"
+          value={settings.questionBox.width}
+          min={260}
+          max={3000}
+          step={10}
+          suffix="px"
+          onChange={(value) => {
+            patchSettings({
+              questionBox: {
+                ...settings.questionBox,
+                width: value
+              }
+            })
+          }}
+        />
+      </section>
+
+      <section className="setting-section">
+        <h2>Thời gian</h2>
+
+        <div className="time-inputs">
+          <label>
+            Phút
+            <input
+              type="number"
+              min="0"
+              value={settings.minutes}
+              disabled={timerSnapshot.status === 'running'}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                patchSettings({
+                  minutes: Math.max(
+                    0,
+                    Math.floor(Number(event.target.value) || 0)
+                  )
+                })
+              }}
+            />
+          </label>
+
+          <label>
+            Giây
+            <input
+              type="number"
+              min="0"
+              max="59"
+              value={settings.seconds}
+              disabled={timerSnapshot.status === 'running'}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                patchSettings({
+                  seconds: clamp(
+                    Math.floor(Number(event.target.value) || 0),
+                    0,
+                    59
+                  )
+                })
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="selected-time-preview">
+          Thời gian đã chọn:
+          <strong>{formatCountdown(selectedDuration)}</strong>
+        </div>
+
+        <button
+          type="button"
+          className="layout-button"
+          onClick={() => {
+            postMessage({ type: 'CENTER_COUNTDOWN' })
+          }}
+        >
+          Căn bộ đếm ra chính giữa
+        </button>
+      </section>
+
+      <section className="setting-section">
+        <h2>Background</h2>
+
+        <div className="two-buttons">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              void selectBackground()
+            }}
+          >
+            Chọn ảnh
+          </button>
+
+          <button
+            type="button"
+            disabled={!settings.backgroundImage}
+            onClick={() => {
+              patchSettings({
+                backgroundImage: null,
+                backgroundName: ''
+              })
+            }}
+          >
+            Xóa ảnh
+          </button>
+        </div>
+
+        <FileInformation
+          label="Ảnh hiện tại"
+          name={settings.backgroundName}
+          fallback="Chưa chọn ảnh"
+        />
+
+        <RangeSetting
+          id="background-darkness"
+          label="Độ tối"
+          value={settings.backgroundDarkness}
+          min={0}
+          max={90}
+          suffix="%"
+          onChange={(value) => {
+            patchSettings({ backgroundDarkness: value })
+          }}
+        />
+
+        <RangeSetting
+          id="background-blur"
+          label="Độ mờ"
+          value={settings.backgroundBlur}
+          min={0}
+          max={20}
+          suffix="px"
+          onChange={(value) => {
+            patchSettings({ backgroundBlur: value })
+          }}
+        />
+
+        {backgroundError && (
+          <p className="setting-error">{backgroundError}</p>
+        )}
+      </section>
+
+      <AudioSettings
+        title="Tick-tock sound"
+        enabled={settings.tickEnabled}
+        fileName={settings.tickSoundName}
+        hasFile={Boolean(settings.tickSound)}
+        volume={settings.tickVolume}
+        description="Phát mỗi giây trong toàn bộ quá trình đếm ngược."
+        onEnabledChange={(value) => {
+          patchSettings({ tickEnabled: value })
+        }}
+        onSelect={() => {
+          void selectAudio('tick')
+        }}
+        onPreview={() => {
+          postMessage({ type: 'PREVIEW_AUDIO', kind: 'tick' })
+        }}
+        onStop={() => {
+          postMessage({ type: 'STOP_AUDIO', kind: 'tick' })
+        }}
+        onRemove={() => {
+          patchSettings({ tickSound: null, tickSoundName: '' })
+        }}
+        onVolumeChange={(value) => {
+          patchSettings({ tickVolume: value })
+        }}
+        error={tickError}
+      />
+
+      <AudioSettings
+        title="Nhạc nền"
+        enabled={settings.backgroundMusicEnabled}
+        fileName={settings.backgroundMusicName}
+        hasFile={Boolean(settings.backgroundMusic)}
+        volume={settings.backgroundMusicVolume}
+        description="Phát lặp trong khi đếm và nhỏ dần khi hết giờ."
+        onEnabledChange={(value) => {
+          patchSettings({ backgroundMusicEnabled: value })
+        }}
+        onSelect={() => {
+          void selectAudio('background')
+        }}
+        onPreview={() => {
+          postMessage({ type: 'PREVIEW_AUDIO', kind: 'background' })
+        }}
+        onStop={() => {
+          postMessage({ type: 'STOP_AUDIO', kind: 'background' })
+        }}
+        onRemove={() => {
+          patchSettings({
+            backgroundMusic: null,
+            backgroundMusicName: ''
+          })
+        }}
+        onVolumeChange={(value) => {
+          patchSettings({ backgroundMusicVolume: value })
+        }}
+        error={musicError}
+      />
+
+      <AudioSettings
+        title="Âm báo hết giờ"
+        enabled={settings.finishSoundEnabled}
+        fileName={settings.finishSoundName}
+        hasFile={Boolean(settings.finishSound)}
+        volume={settings.finishSoundVolume}
+        description="Phát một lần sau khi đồng hồ về 00:00."
+        onEnabledChange={(value) => {
+          patchSettings({ finishSoundEnabled: value })
+        }}
+        onSelect={() => {
+          void selectAudio('finish')
+        }}
+        onPreview={() => {
+          postMessage({ type: 'PREVIEW_AUDIO', kind: 'finish' })
+        }}
+        onStop={() => {
+          postMessage({ type: 'STOP_AUDIO', kind: 'finish' })
+        }}
+        onRemove={() => {
+          patchSettings({ finishSound: null, finishSoundName: '' })
+        }}
+        onVolumeChange={(value) => {
+          patchSettings({ finishSoundVolume: value })
+        }}
+        error={finishError}
+      />
+
+      <section className="setting-section sticky-controls">
+        <h2>Điều khiển</h2>
+
+        <div className="actions">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={
+              selectedDuration <= 0 ||
+              timerSnapshot.status === 'running' ||
+              timerSnapshot.status === 'paused'
+            }
+            onClick={() => {
+              sendCommand('start')
+            }}
+          >
+            Bắt đầu
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              timerSnapshot.status !== 'running' &&
+              timerSnapshot.status !== 'paused'
+            }
+            onClick={() => {
+              sendCommand(
+                timerSnapshot.status === 'paused' ? 'resume' : 'pause'
+              )
+            }}
+          >
+            {timerSnapshot.status === 'paused'
+              ? 'Tiếp tục'
+              : 'Tạm dừng'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sendCommand('reset')
+            }}
+          >
+            Đặt lại
+          </button>
+        </div>
+
+        <div className="timer-information">
+          <div>
+            <span>Còn lại</span>
+            <strong>
+              {formatCountdown(timerSnapshot.remainingTime)}
+            </strong>
+          </div>
+        </div>
+      </section>
+    </main>
+  )
+}
+
+function PresentationWindow(): React.JSX.Element {
+  const screenRef = useRef<HTMLElement | null>(null)
+  const channelRef = useRef<BroadcastChannel | null>(null)
+  const countdownInteractionRef =
+    useRef<CountdownInteraction | null>(null)
+  const questionInteractionRef =
+    useRef<QuestionInteraction | null>(null)
+  const finishSequenceRef = useRef(0)
+  const previousStatusRef = useRef<TimerStatus>('idle')
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS)
+  const commandHandlersRef = useRef<{
+    start: (duration: number) => void
+    pause: () => void
+    resume: () => void
+    reset: (duration: number) => void
+    preview: (kind: AudioKind) => void
+    stop: (kind: AudioKind) => void
+  } | null>(null)
+
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
 
   const {
     remainingTime,
@@ -138,165 +828,226 @@ function App(): React.JSX.Element {
     resume,
     reset
   } = useCountdown({
-    initialDuration:
-      (DEFAULT_MINUTES * 60 + DEFAULT_SECONDS) * 1000
+    initialDuration: DEFAULT_DURATION
   })
 
   const {
-    preview: previewTickSound,
-    stop: stopTickSound
+    preview: previewTick,
+    stop: stopTick
   } = useTickSound({
-    source: tickSound,
-    enabled: tickEnabled,
-    volume: tickVolume,
+    source: settings.tickSound,
+    enabled: settings.tickEnabled,
+    volume: settings.tickVolume,
     remainingTime,
     status
   })
 
   const {
-    play: playBackgroundMusic,
-    pause: pauseBackgroundMusic,
-    stop: stopBackgroundMusic,
-    preview: previewBackgroundMusic,
-    fadeOutAndStop: fadeOutBackgroundMusic
+    play: playBackground,
+    pause: pauseBackground,
+    stop: stopBackground,
+    preview: previewBackground,
+    fadeOutAndStop: fadeOutBackground
   } = useAudioTrack({
-    source: backgroundMusic,
-    volume: backgroundMusicVolume,
+    source: settings.backgroundMusic,
+    volume: settings.backgroundMusicVolume,
     loop: true
   })
 
   const {
-    play: playFinishSound,
-    stop: stopFinishSound,
-    preview: previewFinishSound
+    play: playFinish,
+    stop: stopFinish,
+    preview: previewFinish
   } = useAudioTrack({
-    source: finishSound,
-    volume: finishSoundVolume,
+    source: settings.finishSound,
+    volume: settings.finishSoundVolume,
     loop: false
   })
 
-  const previousStatusRef = useRef(status)
-  const finishSequenceRef = useRef(0)
-
-  const totalRemainingSeconds = Math.ceil(remainingTime / 1000)
-
-  const isDanger =
-    status === 'running' &&
-    totalRemainingSeconds > 0 &&
-    totalRemainingSeconds <= 10
-
-  const isFinished = status === 'finished'
-
-  const countdownClassName = [
-    'countdown',
-    isDanger ? 'danger' : '',
-    isFinished ? 'finished' : ''
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  const countdownFontSize = Math.max(
-    64,
-    Math.min(countdownBox.height * 0.72, countdownBox.width * 0.34)
-  )
-
-  useEffect(() => {
-    const screen = countdownScreenRef.current
-
-    if (!screen) {
-      return
-    }
-
-    const initializeLayout = (): void => {
-      const rect = screen.getBoundingClientRect()
-
-      setCountdownBox((current) => {
-        const width = Math.min(
-          current.width,
-          Math.max(MIN_COUNTDOWN_WIDTH, rect.width - 20)
-        )
-        const height = Math.min(
-          current.height,
-          Math.max(MIN_COUNTDOWN_HEIGHT, rect.height - 20)
-        )
-
-        return {
-          width,
-          height,
-          left: clamp((rect.width - width) / 2, 0, rect.width - width),
-          top: clamp((rect.height - height) / 2, 0, rect.height - height)
-        }
-      })
-
-      setQuestionBox((current) => {
-        const width = Math.min(
-          current.width,
-          Math.max(MIN_QUESTION_WIDTH, rect.width - 20)
-        )
-
-        return {
-          width,
-          left: clamp((rect.width - width) / 2, 0, rect.width - width),
-          top: clamp(current.top, 0, rect.height - 80)
-        }
-      })
-    }
-
-    const frameId = window.requestAnimationFrame(initializeLayout)
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-    }
+  const postMessage = useCallback((message: ChannelMessage): void => {
+    channelRef.current?.postMessage(message)
   }, [])
 
   useEffect(() => {
-    const handleWindowResize = (): void => {
-      const screen = countdownScreenRef.current
+    settingsRef.current = settings
+  }, [settings])
 
-      if (!screen) {
+  commandHandlersRef.current = {
+    start: (duration: number): void => {
+      const currentSettings = settingsRef.current
+
+      finishSequenceRef.current += 1
+      stopTick()
+      stopFinish()
+      stopBackground()
+      start(duration)
+
+      if (
+        currentSettings.backgroundMusicEnabled &&
+        currentSettings.backgroundMusic
+      ) {
+        void playBackground()
+      }
+    },
+
+    pause: (): void => {
+      pause()
+      pauseBackground()
+    },
+
+    resume: (): void => {
+      const currentSettings = settingsRef.current
+
+      resume()
+
+      if (
+        currentSettings.backgroundMusicEnabled &&
+        currentSettings.backgroundMusic
+      ) {
+        void playBackground()
+      }
+    },
+
+    reset: (duration: number): void => {
+      finishSequenceRef.current += 1
+      stopTick()
+      stopBackground()
+      stopFinish()
+      reset(duration)
+    },
+
+    preview: (kind: AudioKind): void => {
+      if (kind === 'tick') {
+        void previewTick()
+      }
+
+      if (kind === 'background') {
+        void previewBackground()
+      }
+
+      if (kind === 'finish') {
+        void previewFinish()
+      }
+    },
+
+    stop: (kind: AudioKind): void => {
+      if (kind === 'tick') {
+        stopTick()
+      }
+
+      if (kind === 'background') {
+        stopBackground()
+      }
+
+      if (kind === 'finish') {
+        stopFinish()
+      }
+    }
+  }
+
+  useEffect(() => {
+    const channel = new BroadcastChannel(CHANNEL_NAME)
+    channelRef.current = channel
+
+    channel.onmessage = (event: MessageEvent<ChannelMessage>) => {
+      const message = event.data
+
+      if (message.type === 'SETTINGS_UPDATE') {
+        settingsRef.current = message.settings
+        setSettings(message.settings)
         return
       }
 
-      const rect = screen.getBoundingClientRect()
+      if (message.type === 'COMMAND') {
+        const currentSettings = settingsRef.current
+        const duration =
+          message.duration ??
+          (
+            currentSettings.minutes * 60 +
+            currentSettings.seconds
+          ) * 1000
 
-      setCountdownBox((current) => {
-        const width = Math.min(
-          current.width,
-          Math.max(MIN_COUNTDOWN_WIDTH, rect.width)
-        )
-        const height = Math.min(
-          current.height,
-          Math.max(MIN_COUNTDOWN_HEIGHT, rect.height)
-        )
-
-        return {
-          width,
-          height,
-          left: clamp(current.left, 0, rect.width - width),
-          top: clamp(current.top, 0, rect.height - height)
+        if (message.command === 'start') {
+          commandHandlersRef.current?.start(duration)
         }
-      })
 
-      setQuestionBox((current) => {
-        const width = Math.min(
-          current.width,
-          Math.max(MIN_QUESTION_WIDTH, rect.width)
-        )
-
-        return {
-          width,
-          left: clamp(current.left, 0, rect.width - width),
-          top: clamp(current.top, 0, rect.height - 80)
+        if (message.command === 'pause') {
+          commandHandlersRef.current?.pause()
         }
-      })
+
+        if (message.command === 'resume') {
+          commandHandlersRef.current?.resume()
+        }
+
+        if (message.command === 'reset') {
+          commandHandlersRef.current?.reset(duration)
+        }
+
+        return
+      }
+
+      if (message.type === 'PREVIEW_AUDIO') {
+        commandHandlersRef.current?.preview(message.kind)
+        return
+      }
+
+      if (message.type === 'STOP_AUDIO') {
+        commandHandlersRef.current?.stop(message.kind)
+        return
+      }
+
+      if (message.type === 'CENTER_COUNTDOWN') {
+        const screen = screenRef.current
+        const currentSettings = settingsRef.current
+
+        if (!screen) {
+          return
+        }
+
+        const rect = screen.getBoundingClientRect()
+        const centeredSettings = {
+          ...currentSettings,
+          countdownBox: {
+            ...currentSettings.countdownBox,
+            left: clamp(
+              (rect.width - currentSettings.countdownBox.width) / 2,
+              0,
+              rect.width - currentSettings.countdownBox.width
+            ),
+            top: clamp(
+              (rect.height - currentSettings.countdownBox.height) / 2,
+              0,
+              rect.height - currentSettings.countdownBox.height
+            )
+          }
+        }
+
+        settingsRef.current = centeredSettings
+        setSettings(centeredSettings)
+        channel.postMessage({
+          type: 'LAYOUT_UPDATE',
+          settings: centeredSettings
+        } satisfies ChannelMessage)
+      }
     }
 
-    window.addEventListener('resize', handleWindowResize)
+    channel.postMessage({ type: 'SYNC_REQUEST' } satisfies ChannelMessage)
 
     return () => {
-      window.removeEventListener('resize', handleWindowResize)
+      channel.close()
+      channelRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    postMessage({
+      type: 'TIMER_STATE',
+      snapshot: {
+        remainingTime,
+        status
+      }
+    })
+  }, [postMessage, remainingTime, status])
 
   useEffect(() => {
     const previousStatus = previousStatusRef.current
@@ -305,86 +1056,50 @@ function App(): React.JSX.Element {
       previousStatus !== 'finished' &&
       status === 'finished'
     ) {
-      stopTickSound()
+      stopTick()
 
       const sequenceId = finishSequenceRef.current + 1
       finishSequenceRef.current = sequenceId
 
-      void fadeOutBackgroundMusic(700).then(() => {
+      void fadeOutBackground(700).then(() => {
         if (
           finishSequenceRef.current === sequenceId &&
-          finishSoundEnabled &&
-          finishSound
+          settings.finishSoundEnabled &&
+          settings.finishSound
         ) {
-          void playFinishSound()
+          void playFinish()
         }
       })
     }
 
     previousStatusRef.current = status
   }, [
-    fadeOutBackgroundMusic,
-    finishSound,
-    finishSoundEnabled,
-    playFinishSound,
+    fadeOutBackground,
+    playFinish,
+    settings.finishSound,
+    settings.finishSoundEnabled,
     status,
-    stopTickSound
+    stopTick
   ])
 
   useEffect(() => {
-    if (!backgroundMusicEnabled) {
-      stopBackgroundMusic()
+    if (!settings.backgroundMusicEnabled) {
+      stopBackground()
     }
-  }, [backgroundMusicEnabled, stopBackgroundMusic])
+  }, [settings.backgroundMusicEnabled, stopBackground])
 
   useEffect(() => {
-    if (!finishSoundEnabled) {
-      stopFinishSound()
+    if (!settings.finishSoundEnabled) {
+      stopFinish()
     }
-  }, [finishSoundEnabled, stopFinishSound])
+  }, [settings.finishSoundEnabled, stopFinish])
 
-  const centerCountdown = (): void => {
-    const screen = countdownScreenRef.current
-
-    if (!screen) {
-      return
-    }
-
-    const rect = screen.getBoundingClientRect()
-
-    setCountdownBox((current) => ({
-      ...current,
-      left: clamp(
-        (rect.width - current.width) / 2,
-        0,
-        rect.width - current.width
-      ),
-      top: clamp(
-        (rect.height - current.height) / 2,
-        0,
-        rect.height - current.height
-      )
-    }))
-  }
-
-  const centerQuestion = (): void => {
-    const screen = countdownScreenRef.current
-
-    if (!screen) {
-      return
-    }
-
-    const rect = screen.getBoundingClientRect()
-
-    setQuestionBox((current) => ({
-      ...current,
-      left: clamp(
-        (rect.width - current.width) / 2,
-        0,
-        rect.width - current.width
-      ),
-      top: 34
-    }))
+  const updateLayout = (nextSettings: AppSettings): void => {
+    setSettings(nextSettings)
+    postMessage({
+      type: 'LAYOUT_UPDATE',
+      settings: nextSettings
+    })
   }
 
   const beginCountdownInteraction = (
@@ -399,17 +1114,17 @@ function App(): React.JSX.Element {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startBox: countdownBox
+      startBox: settings.countdownBox
     }
 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  const handleCountdownPointerMove = (
+  const moveCountdown = (
     event: ReactPointerEvent<HTMLDivElement>
   ): void => {
     const interaction = countdownInteractionRef.current
-    const screen = countdownScreenRef.current
+    const screen = screenRef.current
 
     if (
       !interaction ||
@@ -419,53 +1134,50 @@ function App(): React.JSX.Element {
       return
     }
 
-    const screenRect = screen.getBoundingClientRect()
+    const rect = screen.getBoundingClientRect()
     const deltaX = event.clientX - interaction.startX
     const deltaY = event.clientY - interaction.startY
+    let nextBox = interaction.startBox
 
     if (interaction.mode === 'move') {
-      setCountdownBox({
+      nextBox = {
         ...interaction.startBox,
         left: clamp(
           interaction.startBox.left + deltaX,
           0,
-          screenRect.width - interaction.startBox.width
+          rect.width - interaction.startBox.width
         ),
         top: clamp(
           interaction.startBox.top + deltaY,
           0,
-          screenRect.height - interaction.startBox.height
+          rect.height - interaction.startBox.height
         )
-      })
-
-      return
+      }
+    } else {
+      nextBox = {
+        ...interaction.startBox,
+        width: clamp(
+          interaction.startBox.width + deltaX,
+          MIN_COUNTDOWN_WIDTH,
+          rect.width - interaction.startBox.left
+        ),
+        height: clamp(
+          interaction.startBox.height + deltaY,
+          MIN_COUNTDOWN_HEIGHT,
+          rect.height - interaction.startBox.top
+        )
+      }
     }
 
-    const maximumWidth = screenRect.width - interaction.startBox.left
-    const maximumHeight = screenRect.height - interaction.startBox.top
-
-    setCountdownBox({
-      ...interaction.startBox,
-      width: clamp(
-        interaction.startBox.width + deltaX,
-        MIN_COUNTDOWN_WIDTH,
-        maximumWidth
-      ),
-      height: clamp(
-        interaction.startBox.height + deltaY,
-        MIN_COUNTDOWN_HEIGHT,
-        maximumHeight
-      )
+    updateLayout({
+      ...settings,
+      countdownBox: nextBox
     })
   }
 
   const endCountdownInteraction = (
     event: ReactPointerEvent<HTMLDivElement>
   ): void => {
-    if (countdownInteractionRef.current?.pointerId !== event.pointerId) {
-      return
-    }
-
     countdownInteractionRef.current = null
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -473,7 +1185,7 @@ function App(): React.JSX.Element {
     }
   }
 
-  const beginQuestionMove = (
+  const beginQuestionInteraction = (
     event: ReactPointerEvent<HTMLDivElement>
   ): void => {
     event.preventDefault()
@@ -483,17 +1195,17 @@ function App(): React.JSX.Element {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startBox: questionBox
+      startBox: settings.questionBox
     }
 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  const handleQuestionPointerMove = (
+  const moveQuestion = (
     event: ReactPointerEvent<HTMLDivElement>
   ): void => {
     const interaction = questionInteractionRef.current
-    const screen = countdownScreenRef.current
+    const screen = screenRef.current
 
     if (
       !interaction ||
@@ -503,33 +1215,35 @@ function App(): React.JSX.Element {
       return
     }
 
-    const screenRect = screen.getBoundingClientRect()
+    const rect = screen.getBoundingClientRect()
     const deltaX = event.clientX - interaction.startX
     const deltaY = event.clientY - interaction.startY
-    const estimatedHeight = Math.max(80, questionFontSize * 2.2)
+    const estimatedHeight = Math.max(
+      80,
+      settings.questionFontSize * 2.5
+    )
 
-    setQuestionBox({
-      ...interaction.startBox,
-      left: clamp(
-        interaction.startBox.left + deltaX,
-        0,
-        screenRect.width - interaction.startBox.width
-      ),
-      top: clamp(
-        interaction.startBox.top + deltaY,
-        0,
-        screenRect.height - estimatedHeight
-      )
+    updateLayout({
+      ...settings,
+      questionBox: {
+        ...interaction.startBox,
+        left: clamp(
+          interaction.startBox.left + deltaX,
+          0,
+          rect.width - interaction.startBox.width
+        ),
+        top: clamp(
+          interaction.startBox.top + deltaY,
+          0,
+          rect.height - estimatedHeight
+        )
+      }
     })
   }
 
-  const endQuestionMove = (
+  const endQuestionInteraction = (
     event: ReactPointerEvent<HTMLDivElement>
   ): void => {
-    if (questionInteractionRef.current?.pointerId !== event.pointerId) {
-      return
-    }
-
     questionInteractionRef.current = null
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -537,924 +1251,301 @@ function App(): React.JSX.Element {
     }
   }
 
-  const handleMinutesChange = (
-    event: ChangeEvent<HTMLInputElement>
-  ): void => {
-    const nextValue = Number(event.target.value)
+  const totalRemainingSeconds = Math.ceil(remainingTime / 1000)
+  const isDanger =
+    status === 'running' &&
+    totalRemainingSeconds > 0 &&
+    totalRemainingSeconds <= 10
+  const isFinished = status === 'finished'
 
-    setMinutes(
-      Number.isFinite(nextValue)
-        ? Math.max(0, Math.floor(nextValue))
-        : 0
+  const countdownFontSize = Math.max(
+    64,
+    Math.min(
+      settings.countdownBox.height * 0.72,
+      settings.countdownBox.width * 0.34
     )
-  }
-
-  const handleSecondsChange = (
-    event: ChangeEvent<HTMLInputElement>
-  ): void => {
-    const nextValue = Number(event.target.value)
-
-    setSeconds(
-      Number.isFinite(nextValue)
-        ? Math.min(59, Math.max(0, Math.floor(nextValue)))
-        : 0
-    )
-  }
-
-  const handleStart = (): void => {
-    if (selectedDuration <= 0) {
-      return
-    }
-
-    finishSequenceRef.current += 1
-    stopTickSound()
-    stopFinishSound()
-    stopBackgroundMusic()
-    start(selectedDuration)
-
-    if (backgroundMusicEnabled && backgroundMusic) {
-      void playBackgroundMusic()
-    }
-  }
-
-  const handlePauseOrResume = (): void => {
-    if (status === 'running') {
-      pause()
-      pauseBackgroundMusic()
-      return
-    }
-
-    if (status === 'paused') {
-      resume()
-
-      if (backgroundMusicEnabled && backgroundMusic) {
-        void playBackgroundMusic()
-      }
-    }
-  }
-
-  const handleReset = (): void => {
-    finishSequenceRef.current += 1
-    stopTickSound()
-    stopBackgroundMusic()
-    stopFinishSound()
-    reset(selectedDuration)
-  }
-
-  const handleSelectBackground = async (): Promise<void> => {
-    try {
-      setBackgroundError('')
-
-      const selectedImage =
-        await window.countdownAPI.selectBackgroundImage()
-
-      if (!selectedImage) {
-        return
-      }
-
-      setBackgroundImage(selectedImage.dataUrl)
-      setBackgroundName(selectedImage.name)
-    } catch (error) {
-      console.error('Không thể chọn background:', error)
-      setBackgroundError('Không thể mở hoặc đọc ảnh background.')
-    }
-  }
-
-  const handleRemoveBackground = (): void => {
-    setBackgroundImage(null)
-    setBackgroundName('')
-    setBackgroundError('')
-  }
-
-  const handleSelectTickSound = async (): Promise<void> => {
-    try {
-      setAudioError('')
-
-      const selectedAudio =
-        await window.countdownAPI.selectAudioFile()
-
-      if (!selectedAudio) {
-        return
-      }
-
-      stopTickSound()
-      setTickSound(selectedAudio.dataUrl)
-      setTickSoundName(selectedAudio.name)
-    } catch (error) {
-      console.error('Không thể chọn tick sound:', error)
-      setAudioError('Không thể mở hoặc đọc file âm thanh tick-tock.')
-    }
-  }
-
-  const handleRemoveTickSound = (): void => {
-    stopTickSound()
-    setTickSound(null)
-    setTickSoundName('')
-    setAudioError('')
-  }
-
-  const handleSelectBackgroundMusic = async (): Promise<void> => {
-    try {
-      setMusicError('')
-
-      const selectedAudio =
-        await window.countdownAPI.selectAudioFile()
-
-      if (!selectedAudio) {
-        return
-      }
-
-      stopBackgroundMusic()
-      setBackgroundMusic(selectedAudio.dataUrl)
-      setBackgroundMusicName(selectedAudio.name)
-    } catch (error) {
-      console.error('Không thể chọn nhạc nền:', error)
-      setMusicError('Không thể mở hoặc đọc file nhạc nền.')
-    }
-  }
-
-  const handleRemoveBackgroundMusic = (): void => {
-    stopBackgroundMusic()
-    setBackgroundMusic(null)
-    setBackgroundMusicName('')
-    setMusicError('')
-  }
-
-  const handleSelectFinishSound = async (): Promise<void> => {
-    try {
-      setFinishSoundError('')
-
-      const selectedAudio =
-        await window.countdownAPI.selectAudioFile()
-
-      if (!selectedAudio) {
-        return
-      }
-
-      stopFinishSound()
-      setFinishSound(selectedAudio.dataUrl)
-      setFinishSoundName(selectedAudio.name)
-    } catch (error) {
-      console.error('Không thể chọn âm báo hết giờ:', error)
-      setFinishSoundError('Không thể mở hoặc đọc âm báo hết giờ.')
-    }
-  }
-
-  const handleRemoveFinishSound = (): void => {
-    stopFinishSound()
-    setFinishSound(null)
-    setFinishSoundName('')
-    setFinishSoundError('')
-  }
+  )
 
   return (
-    <main className="app">
-      <section
-        ref={countdownScreenRef}
-        className={`countdown-screen ${
-          isFinished ? 'countdown-screen-finished' : ''
-        }`}
+    <main
+      ref={screenRef}
+      className={`presentation-app ${
+        isFinished ? 'countdown-screen-finished' : ''
+      }`}
+    >
+      <button
+        type="button"
+        className="presentation-settings-button"
+        onClick={() => {
+          void window.countdownAPI.openSettings()
+        }}
       >
-        {backgroundImage && (
-          <img
-            className="background-image"
-            src={backgroundImage}
-            alt=""
-            aria-hidden="true"
-            style={{
-              filter: `blur(${backgroundBlur}px)`,
-              transform: `scale(${1 + backgroundBlur / 100})`
-            }}
-          />
-        )}
-
-        <div
-          className="background-darkness"
+        Mở cài đặt
+      </button>
+      {settings.backgroundImage && (
+        <img
+          className="background-image"
+          src={settings.backgroundImage}
+          alt=""
+          aria-hidden="true"
           style={{
-            backgroundColor: `rgb(0 0 0 / ${backgroundDarkness}%)`
+            filter: `blur(${settings.backgroundBlur}px)`,
+            transform: `scale(${1 + settings.backgroundBlur / 100})`
           }}
         />
+      )}
 
-        {questionVisible && questionText.trim() && (
+      <div
+        className="background-darkness"
+        style={{
+          backgroundColor:
+            `rgb(0 0 0 / ${settings.backgroundDarkness}%)`
+        }}
+      />
+
+      {settings.questionVisible &&
+        settings.questionText.trim() && (
           <div
             className="question-box"
             style={{
-              left: `${questionBox.left}px`,
-              top: `${questionBox.top}px`,
-              width: `${questionBox.width}px`,
-              color: questionTextColor,
-              fontFamily: questionFontFamily,
-              fontSize: `${questionFontSize}px`,
-              textAlign: questionTextAlign,
-              backgroundColor: `${questionBackgroundColor}${Math.round(
-                (questionBackgroundOpacity / 100) * 255
+              left: `${settings.questionBox.left}px`,
+              top: `${settings.questionBox.top}px`,
+              width: `${settings.questionBox.width}px`,
+              color: settings.questionTextColor,
+              fontFamily: settings.questionFontFamily,
+              fontSize: `${settings.questionFontSize}px`,
+              textAlign: settings.questionTextAlign,
+              backgroundColor: hexWithOpacity(
+                settings.questionBackgroundColor,
+                settings.questionBackgroundOpacity
               )
-                .toString(16)
-                .padStart(2, '0')}`
             }}
-            onPointerDown={beginQuestionMove}
-            onPointerMove={handleQuestionPointerMove}
-            onPointerUp={endQuestionMove}
-            onPointerCancel={endQuestionMove}
+            onPointerDown={beginQuestionInteraction}
+            onPointerMove={moveQuestion}
+            onPointerUp={endQuestionInteraction}
+            onPointerCancel={endQuestionInteraction}
           >
-            <div className="question-move-hint">
-              Kéo để di chuyển câu hỏi
-            </div>
-
             <div className="question-display">
-              {questionText}
+              {settings.questionText}
             </div>
           </div>
         )}
 
+      <div
+        className="countdown-box"
+        style={{
+          left: `${settings.countdownBox.left}px`,
+          top: `${settings.countdownBox.top}px`,
+          width: `${settings.countdownBox.width}px`,
+          height: `${settings.countdownBox.height}px`
+        }}
+        onPointerDown={(event) => {
+          beginCountdownInteraction(event, 'move')
+        }}
+        onPointerMove={moveCountdown}
+        onPointerUp={endCountdownInteraction}
+        onPointerCancel={endCountdownInteraction}
+      >
         <div
-          className="countdown-box"
-          style={{
-            left: `${countdownBox.left}px`,
-            top: `${countdownBox.top}px`,
-            width: `${countdownBox.width}px`,
-            height: `${countdownBox.height}px`
-          }}
-          onPointerDown={(event) => {
-            beginCountdownInteraction(event, 'move')
-          }}
-          onPointerMove={handleCountdownPointerMove}
-          onPointerUp={endCountdownInteraction}
-          onPointerCancel={endCountdownInteraction}
+          className={[
+            'countdown',
+            isDanger ? 'danger' : '',
+            isFinished ? 'finished' : ''
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={{ fontSize: `${countdownFontSize}px` }}
         >
-          <div
-            className={countdownClassName}
-            style={{ fontSize: `${countdownFontSize}px` }}
-          >
-            {formatCountdown(remainingTime)}
-          </div>
-
-          <div className="countdown-move-hint">
-            Kéo để di chuyển
-          </div>
-
-          <div
-            className="countdown-resize-handle"
-            title="Kéo để thay đổi kích thước"
-            onPointerDown={(event) => {
-              beginCountdownInteraction(event, 'resize')
-            }}
-          />
+          {formatCountdown(remainingTime)}
         </div>
 
-        <div className="timer-status">
-          {status === 'idle' && 'Sẵn sàng'}
-          {status === 'running' && 'Đang đếm ngược'}
-          {status === 'paused' && 'Đã tạm dừng'}
-          {status === 'finished' && 'Hết giờ'}
-        </div>
-      </section>
-
-      <aside className="control-panel">
-        <header className="control-header">
-          <div>
-            <h1>Visual Countdown</h1>
-            <p>Ứng dụng đếm ngược cho sự kiện và trình chiếu.</p>
-          </div>
-
-          <span className={`status-badge status-${status}`}>
-            {status}
-          </span>
-        </header>
-
-        <section className="setting-section">
-          <div className="section-title-row">
-            <h2>Câu hỏi</h2>
-
-            <label className="switch-control">
-              <input
-                type="checkbox"
-                checked={questionVisible}
-                onChange={(event) => {
-                  setQuestionVisible(event.target.checked)
-                }}
-              />
-              <span className="switch-slider" />
-            </label>
-          </div>
-
-          <textarea
-            className="question-input"
-            rows={4}
-            value={questionText}
-            placeholder="Nhập nội dung câu hỏi..."
-            onChange={(event) => {
-              setQuestionText(event.target.value)
-            }}
-          />
-
-          <label className="select-setting">
-            <span>Font chữ</span>
-
-            <select
-              value={questionFontFamily}
-              onChange={(event) => {
-                setQuestionFontFamily(event.target.value)
-              }}
-            >
-              {QUESTION_FONTS.map((font) => (
-                <option key={font.label} value={font.value}>
-                  {font.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="text-align-setting">
-            <span>Căn chữ trong khung</span>
-
-            <div className="text-align-buttons">
-              <button
-                type="button"
-                className={questionTextAlign === 'left' ? 'active' : ''}
-                onClick={() => {
-                  setQuestionTextAlign('left')
-                }}
-              >
-                Trái
-              </button>
-
-              <button
-                type="button"
-                className={questionTextAlign === 'center' ? 'active' : ''}
-                onClick={() => {
-                  setQuestionTextAlign('center')
-                }}
-              >
-                Giữa
-              </button>
-
-              <button
-                type="button"
-                className={questionTextAlign === 'right' ? 'active' : ''}
-                onClick={() => {
-                  setQuestionTextAlign('right')
-                }}
-              >
-                Phải
-              </button>
-            </div>
-          </div>
-
-          <div className="color-settings">
-            <label>
-              <span>Màu chữ</span>
-              <input
-                type="color"
-                value={questionTextColor}
-                onChange={(event) => {
-                  setQuestionTextColor(event.target.value)
-                }}
-              />
-            </label>
-
-            <label>
-              <span>Màu nền khung</span>
-              <input
-                type="color"
-                value={questionBackgroundColor}
-                onChange={(event) => {
-                  setQuestionBackgroundColor(event.target.value)
-                }}
-              />
-            </label>
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="question-font-size">
-                Cỡ chữ câu hỏi
-              </label>
-              <span>{questionFontSize}px</span>
-            </div>
-
-            <input
-              id="question-font-size"
-              type="range"
-              min="18"
-              max="72"
-              step="1"
-              value={questionFontSize}
-              onChange={(event) => {
-                setQuestionFontSize(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="question-background-opacity">
-                Độ trong nền khung
-              </label>
-              <span>{questionBackgroundOpacity}%</span>
-            </div>
-
-            <input
-              id="question-background-opacity"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={questionBackgroundOpacity}
-              onChange={(event) => {
-                setQuestionBackgroundOpacity(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="question-width">
-                Chiều rộng khung
-              </label>
-              <span>{Math.round(questionBox.width)}px</span>
-            </div>
-
-            <input
-              id="question-width"
-              type="range"
-              min="260"
-              max="2400"
-              step="10"
-              value={questionBox.width}
-              onChange={(event) => {
-                const screen = countdownScreenRef.current
-                const nextWidth = Number(event.target.value)
-
-                setQuestionBox((current) => {
-                  if (!screen) {
-                    return {
-                      ...current,
-                      width: nextWidth
-                    }
-                  }
-
-                  const rect = screen.getBoundingClientRect()
-                  const width = Math.min(nextWidth, rect.width)
-
-                  return {
-                    ...current,
-                    width,
-                    left: clamp(current.left, 0, rect.width - width)
-                  }
-                })
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="layout-button"
-            onClick={centerQuestion}
-          >
-            Đưa câu hỏi về giữa
-          </button>
-        </section>
-
-        <section className="setting-section">
-          <h2>Thời gian</h2>
-
-          <div className="time-inputs">
-            <label>
-              Phút
-              <input
-                type="number"
-                min="0"
-                value={minutes}
-                disabled={status === 'running'}
-                onChange={handleMinutesChange}
-              />
-            </label>
-
-            <label>
-              Giây
-              <input
-                type="number"
-                min="0"
-                max="59"
-                value={seconds}
-                disabled={status === 'running'}
-                onChange={handleSecondsChange}
-              />
-            </label>
-          </div>
-
-          <div className="selected-time-preview">
-            Thời gian đã chọn:
-            <strong>{formatCountdown(selectedDuration)}</strong>
-          </div>
-
-          <button
-            type="button"
-            className="layout-button"
-            onClick={centerCountdown}
-          >
-            Đưa đồng hồ về giữa
-          </button>
-        </section>
-
-        <section className="setting-section">
-          <h2>Background</h2>
-
-          <div className="background-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleSelectBackground}
-            >
-              Chọn ảnh
-            </button>
-
-            <button
-              type="button"
-              disabled={!backgroundImage}
-              onClick={handleRemoveBackground}
-            >
-              Xóa ảnh
-            </button>
-          </div>
-
-          <div className="selected-background">
-            <span>Ảnh hiện tại</span>
-            <strong title={backgroundName}>
-              {backgroundName || 'Chưa chọn ảnh'}
-            </strong>
-          </div>
-
-          {backgroundImage && (
-            <div className="background-thumbnail">
-              <img
-                src={backgroundImage}
-                alt="Ảnh background đã chọn"
-              />
-            </div>
-          )}
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="background-darkness">
-                Độ tối
-              </label>
-              <span>{backgroundDarkness}%</span>
-            </div>
-
-            <input
-              id="background-darkness"
-              type="range"
-              min="0"
-              max="90"
-              step="1"
-              value={backgroundDarkness}
-              onChange={(event) => {
-                setBackgroundDarkness(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="background-blur">
-                Độ mờ
-              </label>
-              <span>{backgroundBlur}px</span>
-            </div>
-
-            <input
-              id="background-blur"
-              type="range"
-              min="0"
-              max="20"
-              step="1"
-              value={backgroundBlur}
-              onChange={(event) => {
-                setBackgroundBlur(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          {backgroundError && (
-            <p className="setting-error">{backgroundError}</p>
-          )}
-        </section>
-
-        <section className="setting-section">
-          <div className="section-title-row">
-            <h2>Tick-tock sound</h2>
-
-            <label className="switch-control">
-              <input
-                type="checkbox"
-                checked={tickEnabled}
-                onChange={(event) => {
-                  setTickEnabled(event.target.checked)
-                }}
-              />
-              <span className="switch-slider" />
-            </label>
-          </div>
-
-          <div className="audio-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleSelectTickSound}
-            >
-              Chọn âm thanh
-            </button>
-
-            <button
-              type="button"
-              disabled={!tickSound}
-              onClick={() => {
-                void previewTickSound()
-              }}
-            >
-              Nghe thử
-            </button>
-          </div>
-
-          <div className="selected-audio">
-            <div className="audio-file-information">
-              <span>File hiện tại</span>
-              <strong title={tickSoundName}>
-                {tickSoundName || 'Chưa chọn âm thanh'}
-              </strong>
-            </div>
-
-            {tickSound && (
-              <button
-                type="button"
-                className="small-remove-button"
-                onClick={handleRemoveTickSound}
-              >
-                Xóa
-              </button>
-            )}
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="tick-volume">Âm lượng</label>
-              <span>{tickVolume}%</span>
-            </div>
-
-            <input
-              id="tick-volume"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={tickVolume}
-              onChange={(event) => {
-                setTickVolume(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <p className="setting-description">
-            Tick-tock phát mỗi giây trong toàn bộ quá trình đếm ngược.
-          </p>
-
-          {audioError && (
-            <p className="setting-error">{audioError}</p>
-          )}
-        </section>
-
-        <section className="setting-section">
-          <div className="section-title-row">
-            <h2>Nhạc nền</h2>
-
-            <label className="switch-control">
-              <input
-                type="checkbox"
-                checked={backgroundMusicEnabled}
-                onChange={(event) => {
-                  setBackgroundMusicEnabled(event.target.checked)
-                }}
-              />
-              <span className="switch-slider" />
-            </label>
-          </div>
-
-          <div className="audio-actions audio-actions-three">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleSelectBackgroundMusic}
-            >
-              Chọn nhạc
-            </button>
-
-            <button
-              type="button"
-              disabled={!backgroundMusic}
-              onClick={() => {
-                void previewBackgroundMusic()
-              }}
-            >
-              Nghe thử
-            </button>
-
-            <button
-              type="button"
-              disabled={!backgroundMusic}
-              onClick={stopBackgroundMusic}
-            >
-              Dừng
-            </button>
-          </div>
-
-          <div className="selected-audio">
-            <div className="audio-file-information">
-              <span>File hiện tại</span>
-              <strong title={backgroundMusicName}>
-                {backgroundMusicName || 'Chưa chọn nhạc nền'}
-              </strong>
-            </div>
-
-            {backgroundMusic && (
-              <button
-                type="button"
-                className="small-remove-button"
-                onClick={handleRemoveBackgroundMusic}
-              >
-                Xóa
-              </button>
-            )}
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="background-music-volume">
-                Âm lượng
-              </label>
-              <span>{backgroundMusicVolume}%</span>
-            </div>
-
-            <input
-              id="background-music-volume"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={backgroundMusicVolume}
-              onChange={(event) => {
-                setBackgroundMusicVolume(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <p className="setting-description">
-            Nhạc nền phát lặp trong khi đếm ngược và nhỏ dần khi hết giờ.
-          </p>
-
-          {musicError && (
-            <p className="setting-error">{musicError}</p>
-          )}
-        </section>
-
-        <section className="setting-section">
-          <div className="section-title-row">
-            <h2>Âm báo hết giờ</h2>
-
-            <label className="switch-control">
-              <input
-                type="checkbox"
-                checked={finishSoundEnabled}
-                onChange={(event) => {
-                  setFinishSoundEnabled(event.target.checked)
-                }}
-              />
-              <span className="switch-slider" />
-            </label>
-          </div>
-
-          <div className="audio-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleSelectFinishSound}
-            >
-              Chọn âm báo
-            </button>
-
-            <button
-              type="button"
-              disabled={!finishSound}
-              onClick={() => {
-                void previewFinishSound()
-              }}
-            >
-              Nghe thử
-            </button>
-          </div>
-
-          <div className="selected-audio">
-            <div className="audio-file-information">
-              <span>File hiện tại</span>
-              <strong title={finishSoundName}>
-                {finishSoundName || 'Chưa chọn âm báo'}
-              </strong>
-            </div>
-
-            {finishSound && (
-              <button
-                type="button"
-                className="small-remove-button"
-                onClick={handleRemoveFinishSound}
-              >
-                Xóa
-              </button>
-            )}
-          </div>
-
-          <div className="range-setting">
-            <div className="range-header">
-              <label htmlFor="finish-sound-volume">
-                Âm lượng
-              </label>
-              <span>{finishSoundVolume}%</span>
-            </div>
-
-            <input
-              id="finish-sound-volume"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={finishSoundVolume}
-              onChange={(event) => {
-                setFinishSoundVolume(Number(event.target.value))
-              }}
-            />
-          </div>
-
-          <p className="setting-description">
-            Âm báo phát một lần sau khi đồng hồ về 00:00.
-          </p>
-
-          {finishSoundError && (
-            <p className="setting-error">{finishSoundError}</p>
-          )}
-        </section>
-
-        <section className="setting-section">
-          <h2>Điều khiển</h2>
-
-          <div className="actions">
-            <button
-              type="button"
-              className="primary-button"
-              disabled={
-                selectedDuration <= 0 ||
-                status === 'running' ||
-                status === 'paused'
-              }
-              onClick={handleStart}
-            >
-              Bắt đầu
-            </button>
-
-            <button
-              type="button"
-              disabled={
-                status !== 'running' &&
-                status !== 'paused'
-              }
-              onClick={handlePauseOrResume}
-            >
-              {status === 'paused' ? 'Tiếp tục' : 'Tạm dừng'}
-            </button>
-
-            <button type="button" onClick={handleReset}>
-              Đặt lại
-            </button>
-          </div>
-        </section>
-
-        <section className="setting-section">
-          <h2>Trạng thái hiện tại</h2>
-
-          <div className="timer-information">
-            <div>
-              <span>Thời gian còn lại</span>
-              <strong>{formatCountdown(remainingTime)}</strong>
-            </div>
-
-            <div>
-              <span>Trạng thái</span>
-              <strong>{status}</strong>
-            </div>
-          </div>
-        </section>
-      </aside>
+        <div
+          className="countdown-resize-handle"
+          onPointerDown={(event) => {
+            beginCountdownInteraction(event, 'resize')
+          }}
+        />
+      </div>
     </main>
   )
+}
+
+type RangeSettingProps = {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  suffix: string
+  onChange: (value: number) => void
+}
+
+function RangeSetting({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  suffix,
+  onChange
+}: RangeSettingProps): React.JSX.Element {
+  return (
+    <div className="range-setting">
+      <div className="range-header">
+        <label htmlFor={id}>{label}</label>
+        <span>
+          {Math.round(value)}
+          {suffix}
+        </span>
+      </div>
+
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => {
+          onChange(Number(event.target.value))
+        }}
+      />
+    </div>
+  )
+}
+
+function FileInformation({
+  label,
+  name,
+  fallback
+}: {
+  label: string
+  name: string
+  fallback: string
+}): React.JSX.Element {
+  return (
+    <div className="selected-file">
+      <span>{label}</span>
+      <strong title={name}>{name || fallback}</strong>
+    </div>
+  )
+}
+
+type AudioSettingsProps = {
+  title: string
+  enabled: boolean
+  fileName: string
+  hasFile: boolean
+  volume: number
+  description: string
+  error: string
+  onEnabledChange: (value: boolean) => void
+  onSelect: () => void
+  onPreview: () => void
+  onStop: () => void
+  onRemove: () => void
+  onVolumeChange: (value: number) => void
+}
+
+function AudioSettings({
+  title,
+  enabled,
+  fileName,
+  hasFile,
+  volume,
+  description,
+  error,
+  onEnabledChange,
+  onSelect,
+  onPreview,
+  onStop,
+  onRemove,
+  onVolumeChange
+}: AudioSettingsProps): React.JSX.Element {
+  return (
+    <section className="setting-section">
+      <div className="section-title-row">
+        <h2>{title}</h2>
+
+        <label className="switch-control">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => {
+              onEnabledChange(event.target.checked)
+            }}
+          />
+          <span className="switch-slider" />
+        </label>
+      </div>
+
+      <div className="audio-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={onSelect}
+        >
+          Chọn file
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasFile}
+          onClick={onPreview}
+        >
+          Nghe thử
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasFile}
+          onClick={onStop}
+        >
+          Dừng
+        </button>
+      </div>
+
+      <div className="selected-audio">
+        <FileInformation
+          label="File hiện tại"
+          name={fileName}
+          fallback="Chưa chọn file"
+        />
+
+        {hasFile && (
+          <button
+            type="button"
+            className="small-remove-button"
+            onClick={onRemove}
+          >
+            Xóa
+          </button>
+        )}
+      </div>
+
+      <RangeSetting
+        id={`${title}-volume`}
+        label="Âm lượng"
+        value={volume}
+        min={0}
+        max={100}
+        suffix="%"
+        onChange={onVolumeChange}
+      />
+
+      <p className="setting-description">{description}</p>
+
+      {error && <p className="setting-error">{error}</p>}
+    </section>
+  )
+}
+
+function App(): React.JSX.Element {
+  return getMode() === 'settings'
+    ? <SettingsWindow />
+    : <PresentationWindow />
 }
 
 export default App

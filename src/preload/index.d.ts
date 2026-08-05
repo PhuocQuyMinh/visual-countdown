@@ -1,18 +1,16 @@
 import type { ElectronAPI } from '@electron-toolkit/preload'
 
-type SelectedImage = {
+type SelectedFile = {
   name: string
   dataUrl: string
 }
 
 type CountdownAPI = {
-  selectBackgroundImage: () => Promise<SelectedImage | null>
-  selectAudioFile: () => Promise<SelectedAudio | null>
-}
-
-type SelectedAudio = {
-  name: string
-  dataUrl: string
+  selectBackgroundImage: () => Promise<SelectedFile | null>
+  selectAudioFile: () => Promise<SelectedFile | null>
+  focusPresentation: () => Promise<void>
+  togglePresentationFullscreen: () => Promise<boolean>
+  openSettings: () => Promise<void>
 }
 
 declare global {

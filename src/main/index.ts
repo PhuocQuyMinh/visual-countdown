@@ -1,24 +1,18 @@
-import {
-  app,
-  shell,
-  BrowserWindow,
-  dialog,
-  ipcMain
-} from 'electron'
-
-import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { readFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import icon from '../../resources/icon.png?asset'
 
-import { readFile } from 'node:fs/promises'
-
-import { extname, join } from 'node:path'
-
-type SelectedImage = {
+type SelectedFile = {
   name: string
   dataUrl: string
 }
 
-function getImageMimeType(filePath: string): string {
+let presentationWindow: BrowserWindow | null = null
+let settingsWindow: BrowserWindow | null = null
+
+function getMimeType(filePath: string): string {
   const extension = extname(filePath).toLowerCase()
 
   const mimeTypes: Record<string, string> = {
@@ -27,21 +21,7 @@ function getImageMimeType(filePath: string): string {
     '.png': 'image/png',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
-    '.bmp': 'image/bmp'
-  }
-
-  return mimeTypes[extension] ?? 'application/octet-stream'
-}
-
-type SelectedAudio = {
-  name: string
-  dataUrl: string
-}
-
-function getAudioMimeType(filePath: string): string {
-  const extension = extname(filePath).toLowerCase()
-
-  const mimeTypes: Record<string, string> = {
+    '.bmp': 'image/bmp',
     '.mp3': 'audio/mpeg',
     '.wav': 'audio/wav',
     '.ogg': 'audio/ogg',
@@ -52,12 +32,26 @@ function getAudioMimeType(filePath: string): string {
   return mimeTypes[extension] ?? 'application/octet-stream'
 }
 
+async function fileToDataUrl(filePath: string): Promise<SelectedFile> {
+  const buffer = await readFile(filePath)
+  const mimeType = getMimeType(filePath)
+
+  return {
+    name: filePath.split(/[\\/]/).pop() ?? 'selected-file',
+    dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`
+  }
+}
+
 function registerIpcHandlers(): void {
   ipcMain.removeHandler('background:select-image')
-  
+  ipcMain.removeHandler('audio:select-file')
+  ipcMain.removeHandler('window:focus-presentation')
+  ipcMain.removeHandler('window:toggle-presentation-fullscreen')
+  ipcMain.removeHandler('window:open-settings')
+
   ipcMain.handle(
     'background:select-image',
-    async (): Promise<SelectedImage | null> => {
+    async (): Promise<SelectedFile | null> => {
       const result = await dialog.showOpenDialog({
         title: 'Chọn ảnh background',
         properties: ['openFile'],
@@ -73,121 +67,171 @@ function registerIpcHandlers(): void {
         return null
       }
 
-      const filePath = result.filePaths[0]
-      const buffer = await readFile(filePath)
-      const mimeType = getImageMimeType(filePath)
-      const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
-
-      return {
-        name: filePath.split(/[\\/]/).pop() ?? 'background',
-        dataUrl
-      }
+      return fileToDataUrl(result.filePaths[0])
     }
   )
 
-  ipcMain.removeHandler('audio:select-file')
+  ipcMain.handle(
+    'audio:select-file',
+    async (): Promise<SelectedFile | null> => {
+      const result = await dialog.showOpenDialog({
+        title: 'Chọn file âm thanh',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'Âm thanh',
+            extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac']
+          }
+        ]
+      })
 
-ipcMain.handle(
-  'audio:select-file',
-  async (): Promise<SelectedAudio | null> => {
-    const result = await dialog.showOpenDialog({
-      title: 'Chọn file âm thanh tick-tock',
-      properties: ['openFile'],
-      filters: [
-        {
-          name: 'Âm thanh',
-          extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac']
-        }
-      ]
-    })
+      if (result.canceled || result.filePaths.length === 0) {
+        return null
+      }
 
-    if (result.canceled || result.filePaths.length === 0) {
-      return null
+      return fileToDataUrl(result.filePaths[0])
+    }
+  )
+
+  ipcMain.handle('window:focus-presentation', (): void => {
+    presentationWindow?.show()
+    presentationWindow?.focus()
+  })
+
+  ipcMain.handle('window:open-settings', (): void => {
+    if (!settingsWindow) {
+      createSettingsWindow()
+      return
     }
 
-    const filePath = result.filePaths[0]
-    const buffer = await readFile(filePath)
-    const mimeType = getAudioMimeType(filePath)
+    settingsWindow.show()
+    settingsWindow.restore()
+    settingsWindow.focus()
+  })
 
-    return {
-      name: filePath.split(/[\\/]/).pop() ?? 'tick-sound',
-      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`
+  ipcMain.handle(
+    'window:toggle-presentation-fullscreen',
+    (): boolean => {
+      if (!presentationWindow) {
+        return false
+      }
+
+      const nextValue = !presentationWindow.isFullScreen()
+      presentationWindow.setFullScreen(nextValue)
+      presentationWindow.focus()
+
+      return nextValue
     }
-  }
-)
+  )
 }
 
-function createWindow(): void {
-  // Create the browser window.
-  const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+function loadRendererWindow(
+  window: BrowserWindow,
+  mode: 'presentation' | 'settings'
+): void {
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    const url = new URL(process.env['ELECTRON_RENDERER_URL'])
+    url.searchParams.set('mode', mode)
+    void window.loadURL(url.toString())
+    return
+  }
+
+  void window.loadFile(
+    join(__dirname, '../renderer/index.html'),
+    {
+      query: { mode }
+    }
+  )
+}
+
+function createPresentationWindow(): void {
+  presentationWindow = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    minWidth: 800,
+    minHeight: 450,
     show: false,
-    minWidth: 1000,
-    minHeight: 650,
-    title: 'Visual Countdown',
+    fullscreen: true,
     autoHideMenuBar: true,
+    title: 'Visual Countdown - Presentation',
+    backgroundColor: '#050812',
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      contextIsolation: true
     }
   })
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+  presentationWindow.on('ready-to-show', () => {
+    presentationWindow?.show()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+  presentationWindow.on('closed', () => {
+    presentationWindow = null
+  })
+
+  presentationWindow.webContents.setWindowOpenHandler((details) => {
+    void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  loadRendererWindow(presentationWindow, 'presentation')
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
+function createSettingsWindow(): void {
+  settingsWindow = new BrowserWindow({
+    width: 460,
+    height: 900,
+    minWidth: 400,
+    minHeight: 650,
+    show: false,
+    autoHideMenuBar: true,
+    title: 'Visual Countdown - Settings',
+    backgroundColor: '#090c15',
+    ...(process.platform === 'linux' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true
+    }
+  })
+
+  settingsWindow.on('ready-to-show', () => {
+    settingsWindow?.show()
+  })
+
+  settingsWindow.on('closed', () => {
+    settingsWindow = null
+  })
+
+  loadRendererWindow(settingsWindow, 'settings')
+}
+
 app.whenReady().then(() => {
-  registerIpcHandlers()
+  electronApp.setAppUserModelId('com.visual-countdown.app')
 
-  // Set app user model id for windows
-  electronApp.setAppUserModelId('com.electron')
-
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  registerIpcHandlers()
+  createPresentationWindow()
+  createSettingsWindow()
 
-  createWindow()
+  app.on('activate', () => {
+    if (!presentationWindow) {
+      createPresentationWindow()
+    }
 
-  app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!settingsWindow) {
+      createSettingsWindow()
+    }
   })
 })
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.
