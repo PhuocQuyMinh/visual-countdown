@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react'
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './assets/main.css'
 
@@ -10,9 +10,94 @@ import { formatCountdown } from './utils/time'
 const DEFAULT_MINUTES = 4
 const DEFAULT_SECONDS = 0
 
+type CountdownBox = {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+type QuestionBox = {
+  left: number
+  top: number
+  width: number
+}
+
+type QuestionTextAlign = 'left' | 'center' | 'right'
+
+type CountdownInteractionState = {
+  mode: 'move' | 'resize'
+  pointerId: number
+  startX: number
+  startY: number
+  startBox: CountdownBox
+}
+
+type QuestionInteractionState = {
+  pointerId: number
+  startX: number
+  startY: number
+  startBox: QuestionBox
+}
+
+const MIN_COUNTDOWN_WIDTH = 240
+const MIN_COUNTDOWN_HEIGHT = 110
+const MIN_QUESTION_WIDTH = 260
+
+const QUESTION_FONTS = [
+  { label: 'Inter', value: 'Inter, Arial, sans-serif' },
+  { label: 'Arial', value: 'Arial, sans-serif' },
+  { label: 'Times New Roman', value: '"Times New Roman", serif' },
+  { label: 'Georgia', value: 'Georgia, serif' },
+  { label: 'Tahoma', value: 'Tahoma, sans-serif' },
+  { label: 'Verdana', value: 'Verdana, sans-serif' },
+  { label: 'Trebuchet MS', value: '"Trebuchet MS", sans-serif' },
+  { label: 'Impact', value: 'Impact, sans-serif' },
+  { label: 'Arial Black', value: '"Arial Black", sans-serif' },
+  { label: 'Courier New', value: '"Courier New", monospace' }
+]
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
 function App(): React.JSX.Element {
+  const countdownScreenRef = useRef<HTMLElement | null>(null)
+  const countdownInteractionRef =
+    useRef<CountdownInteractionState | null>(null)
+  const questionInteractionRef =
+    useRef<QuestionInteractionState | null>(null)
+
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES)
   const [seconds, setSeconds] = useState(DEFAULT_SECONDS)
+
+  const [questionText, setQuestionText] = useState(
+    'NỘI DUNG CÂU HỎI HIỂN THỊ TẠI ĐÂY'
+  )
+  const [questionVisible, setQuestionVisible] = useState(true)
+  const [questionFontSize, setQuestionFontSize] = useState(36)
+  const [questionFontFamily, setQuestionFontFamily] = useState(
+    QUESTION_FONTS[0].value
+  )
+  const [questionTextAlign, setQuestionTextAlign] =
+    useState<QuestionTextAlign>('center')
+  const [questionTextColor, setQuestionTextColor] = useState('#ffffff')
+  const [questionBackgroundColor, setQuestionBackgroundColor] =
+    useState('#000000')
+  const [questionBackgroundOpacity, setQuestionBackgroundOpacity] =
+    useState(35)
+  const [questionBox, setQuestionBox] = useState<QuestionBox>({
+    left: 80,
+    top: 34,
+    width: 760
+  })
+
+  const [countdownBox, setCountdownBox] = useState<CountdownBox>({
+    left: 100,
+    top: 180,
+    width: 560,
+    height: 230
+  })
 
   const [backgroundImage, setBackgroundImage] = useState<string | null>(null)
   const [backgroundName, setBackgroundName] = useState('')
@@ -110,6 +195,109 @@ function App(): React.JSX.Element {
     .filter(Boolean)
     .join(' ')
 
+  const countdownFontSize = Math.max(
+    64,
+    Math.min(countdownBox.height * 0.72, countdownBox.width * 0.34)
+  )
+
+  useEffect(() => {
+    const screen = countdownScreenRef.current
+
+    if (!screen) {
+      return
+    }
+
+    const initializeLayout = (): void => {
+      const rect = screen.getBoundingClientRect()
+
+      setCountdownBox((current) => {
+        const width = Math.min(
+          current.width,
+          Math.max(MIN_COUNTDOWN_WIDTH, rect.width - 20)
+        )
+        const height = Math.min(
+          current.height,
+          Math.max(MIN_COUNTDOWN_HEIGHT, rect.height - 20)
+        )
+
+        return {
+          width,
+          height,
+          left: clamp((rect.width - width) / 2, 0, rect.width - width),
+          top: clamp((rect.height - height) / 2, 0, rect.height - height)
+        }
+      })
+
+      setQuestionBox((current) => {
+        const width = Math.min(
+          current.width,
+          Math.max(MIN_QUESTION_WIDTH, rect.width - 20)
+        )
+
+        return {
+          width,
+          left: clamp((rect.width - width) / 2, 0, rect.width - width),
+          top: clamp(current.top, 0, rect.height - 80)
+        }
+      })
+    }
+
+    const frameId = window.requestAnimationFrame(initializeLayout)
+
+    return () => {
+      window.cancelAnimationFrame(frameId)
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleWindowResize = (): void => {
+      const screen = countdownScreenRef.current
+
+      if (!screen) {
+        return
+      }
+
+      const rect = screen.getBoundingClientRect()
+
+      setCountdownBox((current) => {
+        const width = Math.min(
+          current.width,
+          Math.max(MIN_COUNTDOWN_WIDTH, rect.width)
+        )
+        const height = Math.min(
+          current.height,
+          Math.max(MIN_COUNTDOWN_HEIGHT, rect.height)
+        )
+
+        return {
+          width,
+          height,
+          left: clamp(current.left, 0, rect.width - width),
+          top: clamp(current.top, 0, rect.height - height)
+        }
+      })
+
+      setQuestionBox((current) => {
+        const width = Math.min(
+          current.width,
+          Math.max(MIN_QUESTION_WIDTH, rect.width)
+        )
+
+        return {
+          width,
+          left: clamp(current.left, 0, rect.width - width),
+          top: clamp(current.top, 0, rect.height - 80)
+        }
+      })
+    }
+
+    window.addEventListener('resize', handleWindowResize)
+
+    return () => {
+      window.removeEventListener('resize', handleWindowResize)
+    }
+  }, [])
+
   useEffect(() => {
     const previousStatus = previousStatusRef.current
 
@@ -123,11 +311,8 @@ function App(): React.JSX.Element {
       finishSequenceRef.current = sequenceId
 
       void fadeOutBackgroundMusic(700).then(() => {
-        const sequenceIsStillValid =
-          finishSequenceRef.current === sequenceId
-
         if (
-          sequenceIsStillValid &&
+          finishSequenceRef.current === sequenceId &&
           finishSoundEnabled &&
           finishSound
         ) {
@@ -157,6 +342,200 @@ function App(): React.JSX.Element {
       stopFinishSound()
     }
   }, [finishSoundEnabled, stopFinishSound])
+
+  const centerCountdown = (): void => {
+    const screen = countdownScreenRef.current
+
+    if (!screen) {
+      return
+    }
+
+    const rect = screen.getBoundingClientRect()
+
+    setCountdownBox((current) => ({
+      ...current,
+      left: clamp(
+        (rect.width - current.width) / 2,
+        0,
+        rect.width - current.width
+      ),
+      top: clamp(
+        (rect.height - current.height) / 2,
+        0,
+        rect.height - current.height
+      )
+    }))
+  }
+
+  const centerQuestion = (): void => {
+    const screen = countdownScreenRef.current
+
+    if (!screen) {
+      return
+    }
+
+    const rect = screen.getBoundingClientRect()
+
+    setQuestionBox((current) => ({
+      ...current,
+      left: clamp(
+        (rect.width - current.width) / 2,
+        0,
+        rect.width - current.width
+      ),
+      top: 34
+    }))
+  }
+
+  const beginCountdownInteraction = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    mode: 'move' | 'resize'
+  ): void => {
+    event.preventDefault()
+    event.stopPropagation()
+
+    countdownInteractionRef.current = {
+      mode,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startBox: countdownBox
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const handleCountdownPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ): void => {
+    const interaction = countdownInteractionRef.current
+    const screen = countdownScreenRef.current
+
+    if (
+      !interaction ||
+      interaction.pointerId !== event.pointerId ||
+      !screen
+    ) {
+      return
+    }
+
+    const screenRect = screen.getBoundingClientRect()
+    const deltaX = event.clientX - interaction.startX
+    const deltaY = event.clientY - interaction.startY
+
+    if (interaction.mode === 'move') {
+      setCountdownBox({
+        ...interaction.startBox,
+        left: clamp(
+          interaction.startBox.left + deltaX,
+          0,
+          screenRect.width - interaction.startBox.width
+        ),
+        top: clamp(
+          interaction.startBox.top + deltaY,
+          0,
+          screenRect.height - interaction.startBox.height
+        )
+      })
+
+      return
+    }
+
+    const maximumWidth = screenRect.width - interaction.startBox.left
+    const maximumHeight = screenRect.height - interaction.startBox.top
+
+    setCountdownBox({
+      ...interaction.startBox,
+      width: clamp(
+        interaction.startBox.width + deltaX,
+        MIN_COUNTDOWN_WIDTH,
+        maximumWidth
+      ),
+      height: clamp(
+        interaction.startBox.height + deltaY,
+        MIN_COUNTDOWN_HEIGHT,
+        maximumHeight
+      )
+    })
+  }
+
+  const endCountdownInteraction = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ): void => {
+    if (countdownInteractionRef.current?.pointerId !== event.pointerId) {
+      return
+    }
+
+    countdownInteractionRef.current = null
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const beginQuestionMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ): void => {
+    event.preventDefault()
+    event.stopPropagation()
+
+    questionInteractionRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startBox: questionBox
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const handleQuestionPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ): void => {
+    const interaction = questionInteractionRef.current
+    const screen = countdownScreenRef.current
+
+    if (
+      !interaction ||
+      interaction.pointerId !== event.pointerId ||
+      !screen
+    ) {
+      return
+    }
+
+    const screenRect = screen.getBoundingClientRect()
+    const deltaX = event.clientX - interaction.startX
+    const deltaY = event.clientY - interaction.startY
+    const estimatedHeight = Math.max(80, questionFontSize * 2.2)
+
+    setQuestionBox({
+      ...interaction.startBox,
+      left: clamp(
+        interaction.startBox.left + deltaX,
+        0,
+        screenRect.width - interaction.startBox.width
+      ),
+      top: clamp(
+        interaction.startBox.top + deltaY,
+        0,
+        screenRect.height - estimatedHeight
+      )
+    })
+  }
+
+  const endQuestionMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ): void => {
+    if (questionInteractionRef.current?.pointerId !== event.pointerId) {
+      return
+    }
+
+    questionInteractionRef.current = null
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
 
   const handleMinutesChange = (
     event: ChangeEvent<HTMLInputElement>
@@ -188,11 +567,9 @@ function App(): React.JSX.Element {
     }
 
     finishSequenceRef.current += 1
-
     stopTickSound()
     stopFinishSound()
     stopBackgroundMusic()
-
     start(selectedDuration)
 
     if (backgroundMusicEnabled && backgroundMusic) {
@@ -218,7 +595,6 @@ function App(): React.JSX.Element {
 
   const handleReset = (): void => {
     finishSequenceRef.current += 1
-
     stopTickSound()
     stopBackgroundMusic()
     stopFinishSound()
@@ -334,8 +710,10 @@ function App(): React.JSX.Element {
   return (
     <main className="app">
       <section
-        className={`countdown-screen ${isFinished ? 'countdown-screen-finished' : ''
-          }`}
+        ref={countdownScreenRef}
+        className={`countdown-screen ${
+          isFinished ? 'countdown-screen-finished' : ''
+        }`}
       >
         {backgroundImage && (
           <img
@@ -357,8 +735,71 @@ function App(): React.JSX.Element {
           }}
         />
 
-        <div className={countdownClassName}>
-          {formatCountdown(remainingTime)}
+        {questionVisible && questionText.trim() && (
+          <div
+            className="question-box"
+            style={{
+              left: `${questionBox.left}px`,
+              top: `${questionBox.top}px`,
+              width: `${questionBox.width}px`,
+              color: questionTextColor,
+              fontFamily: questionFontFamily,
+              fontSize: `${questionFontSize}px`,
+              textAlign: questionTextAlign,
+              backgroundColor: `${questionBackgroundColor}${Math.round(
+                (questionBackgroundOpacity / 100) * 255
+              )
+                .toString(16)
+                .padStart(2, '0')}`
+            }}
+            onPointerDown={beginQuestionMove}
+            onPointerMove={handleQuestionPointerMove}
+            onPointerUp={endQuestionMove}
+            onPointerCancel={endQuestionMove}
+          >
+            <div className="question-move-hint">
+              Kéo để di chuyển câu hỏi
+            </div>
+
+            <div className="question-display">
+              {questionText}
+            </div>
+          </div>
+        )}
+
+        <div
+          className="countdown-box"
+          style={{
+            left: `${countdownBox.left}px`,
+            top: `${countdownBox.top}px`,
+            width: `${countdownBox.width}px`,
+            height: `${countdownBox.height}px`
+          }}
+          onPointerDown={(event) => {
+            beginCountdownInteraction(event, 'move')
+          }}
+          onPointerMove={handleCountdownPointerMove}
+          onPointerUp={endCountdownInteraction}
+          onPointerCancel={endCountdownInteraction}
+        >
+          <div
+            className={countdownClassName}
+            style={{ fontSize: `${countdownFontSize}px` }}
+          >
+            {formatCountdown(remainingTime)}
+          </div>
+
+          <div className="countdown-move-hint">
+            Kéo để di chuyển
+          </div>
+
+          <div
+            className="countdown-resize-handle"
+            title="Kéo để thay đổi kích thước"
+            onPointerDown={(event) => {
+              beginCountdownInteraction(event, 'resize')
+            }}
+          />
         </div>
 
         <div className="timer-status">
@@ -373,15 +814,207 @@ function App(): React.JSX.Element {
         <header className="control-header">
           <div>
             <h1>Visual Countdown</h1>
-            <p>
-              Ứng dụng đếm ngược cho sự kiện và trình chiếu.
-            </p>
+            <p>Ứng dụng đếm ngược cho sự kiện và trình chiếu.</p>
           </div>
 
           <span className={`status-badge status-${status}`}>
             {status}
           </span>
         </header>
+
+        <section className="setting-section">
+          <div className="section-title-row">
+            <h2>Câu hỏi</h2>
+
+            <label className="switch-control">
+              <input
+                type="checkbox"
+                checked={questionVisible}
+                onChange={(event) => {
+                  setQuestionVisible(event.target.checked)
+                }}
+              />
+              <span className="switch-slider" />
+            </label>
+          </div>
+
+          <textarea
+            className="question-input"
+            rows={4}
+            value={questionText}
+            placeholder="Nhập nội dung câu hỏi..."
+            onChange={(event) => {
+              setQuestionText(event.target.value)
+            }}
+          />
+
+          <label className="select-setting">
+            <span>Font chữ</span>
+
+            <select
+              value={questionFontFamily}
+              onChange={(event) => {
+                setQuestionFontFamily(event.target.value)
+              }}
+            >
+              {QUESTION_FONTS.map((font) => (
+                <option key={font.label} value={font.value}>
+                  {font.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="text-align-setting">
+            <span>Căn chữ trong khung</span>
+
+            <div className="text-align-buttons">
+              <button
+                type="button"
+                className={questionTextAlign === 'left' ? 'active' : ''}
+                onClick={() => {
+                  setQuestionTextAlign('left')
+                }}
+              >
+                Trái
+              </button>
+
+              <button
+                type="button"
+                className={questionTextAlign === 'center' ? 'active' : ''}
+                onClick={() => {
+                  setQuestionTextAlign('center')
+                }}
+              >
+                Giữa
+              </button>
+
+              <button
+                type="button"
+                className={questionTextAlign === 'right' ? 'active' : ''}
+                onClick={() => {
+                  setQuestionTextAlign('right')
+                }}
+              >
+                Phải
+              </button>
+            </div>
+          </div>
+
+          <div className="color-settings">
+            <label>
+              <span>Màu chữ</span>
+              <input
+                type="color"
+                value={questionTextColor}
+                onChange={(event) => {
+                  setQuestionTextColor(event.target.value)
+                }}
+              />
+            </label>
+
+            <label>
+              <span>Màu nền khung</span>
+              <input
+                type="color"
+                value={questionBackgroundColor}
+                onChange={(event) => {
+                  setQuestionBackgroundColor(event.target.value)
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="range-setting">
+            <div className="range-header">
+              <label htmlFor="question-font-size">
+                Cỡ chữ câu hỏi
+              </label>
+              <span>{questionFontSize}px</span>
+            </div>
+
+            <input
+              id="question-font-size"
+              type="range"
+              min="18"
+              max="72"
+              step="1"
+              value={questionFontSize}
+              onChange={(event) => {
+                setQuestionFontSize(Number(event.target.value))
+              }}
+            />
+          </div>
+
+          <div className="range-setting">
+            <div className="range-header">
+              <label htmlFor="question-background-opacity">
+                Độ trong nền khung
+              </label>
+              <span>{questionBackgroundOpacity}%</span>
+            </div>
+
+            <input
+              id="question-background-opacity"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={questionBackgroundOpacity}
+              onChange={(event) => {
+                setQuestionBackgroundOpacity(Number(event.target.value))
+              }}
+            />
+          </div>
+
+          <div className="range-setting">
+            <div className="range-header">
+              <label htmlFor="question-width">
+                Chiều rộng khung
+              </label>
+              <span>{Math.round(questionBox.width)}px</span>
+            </div>
+
+            <input
+              id="question-width"
+              type="range"
+              min="260"
+              max="2400"
+              step="10"
+              value={questionBox.width}
+              onChange={(event) => {
+                const screen = countdownScreenRef.current
+                const nextWidth = Number(event.target.value)
+
+                setQuestionBox((current) => {
+                  if (!screen) {
+                    return {
+                      ...current,
+                      width: nextWidth
+                    }
+                  }
+
+                  const rect = screen.getBoundingClientRect()
+                  const width = Math.min(nextWidth, rect.width)
+
+                  return {
+                    ...current,
+                    width,
+                    left: clamp(current.left, 0, rect.width - width)
+                  }
+                })
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="layout-button"
+            onClick={centerQuestion}
+          >
+            Đưa câu hỏi về giữa
+          </button>
+        </section>
 
         <section className="setting-section">
           <h2>Thời gian</h2>
@@ -415,6 +1048,14 @@ function App(): React.JSX.Element {
             Thời gian đã chọn:
             <strong>{formatCountdown(selectedDuration)}</strong>
           </div>
+
+          <button
+            type="button"
+            className="layout-button"
+            onClick={centerCountdown}
+          >
+            Đưa đồng hồ về giữa
+          </button>
         </section>
 
         <section className="setting-section">
@@ -558,9 +1199,7 @@ function App(): React.JSX.Element {
 
           <div className="range-setting">
             <div className="range-header">
-              <label htmlFor="tick-volume">
-                Âm lượng
-              </label>
+              <label htmlFor="tick-volume">Âm lượng</label>
               <span>{tickVolume}%</span>
             </div>
 
@@ -792,10 +1431,7 @@ function App(): React.JSX.Element {
               {status === 'paused' ? 'Tiếp tục' : 'Tạm dừng'}
             </button>
 
-            <button
-              type="button"
-              onClick={handleReset}
-            >
+            <button type="button" onClick={handleReset}>
               Đặt lại
             </button>
           </div>
