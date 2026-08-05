@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react'
+import type { ChangeEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './assets/main.css'
-import { useTickSound } from './hooks/useTickSound'
+
+import { useAudioTrack } from './hooks/useAudioTrack'
 import { useCountdown } from './hooks/useCountdown'
+import { useTickSound } from './hooks/useTickSound'
 import { formatCountdown } from './utils/time'
 
 const DEFAULT_MINUTES = 4
@@ -23,6 +26,18 @@ function App(): React.JSX.Element {
   const [tickVolume, setTickVolume] = useState(65)
   const [audioError, setAudioError] = useState('')
 
+  const [backgroundMusic, setBackgroundMusic] = useState<string | null>(null)
+  const [backgroundMusicName, setBackgroundMusicName] = useState('')
+  const [backgroundMusicEnabled, setBackgroundMusicEnabled] = useState(true)
+  const [backgroundMusicVolume, setBackgroundMusicVolume] = useState(35)
+  const [musicError, setMusicError] = useState('')
+
+  const [finishSound, setFinishSound] = useState<string | null>(null)
+  const [finishSoundName, setFinishSoundName] = useState('')
+  const [finishSoundEnabled, setFinishSoundEnabled] = useState(true)
+  const [finishSoundVolume, setFinishSoundVolume] = useState(80)
+  const [finishSoundError, setFinishSoundError] = useState('')
+
   const selectedDuration = useMemo(() => {
     const safeMinutes = Math.max(0, minutes)
     const safeSeconds = Math.min(59, Math.max(0, seconds))
@@ -39,10 +54,7 @@ function App(): React.JSX.Element {
     reset
   } = useCountdown({
     initialDuration:
-      (DEFAULT_MINUTES * 60 + DEFAULT_SECONDS) * 1000,
-    onFinished: () => {
-      console.log('Countdown finished')
-    }
+      (DEFAULT_MINUTES * 60 + DEFAULT_SECONDS) * 1000
   })
 
   const {
@@ -55,6 +67,31 @@ function App(): React.JSX.Element {
     remainingTime,
     status
   })
+
+  const {
+    play: playBackgroundMusic,
+    pause: pauseBackgroundMusic,
+    stop: stopBackgroundMusic,
+    preview: previewBackgroundMusic,
+    fadeOutAndStop: fadeOutBackgroundMusic
+  } = useAudioTrack({
+    source: backgroundMusic,
+    volume: backgroundMusicVolume,
+    loop: true
+  })
+
+  const {
+    play: playFinishSound,
+    stop: stopFinishSound,
+    preview: previewFinishSound
+  } = useAudioTrack({
+    source: finishSound,
+    volume: finishSoundVolume,
+    loop: false
+  })
+
+  const previousStatusRef = useRef(status)
+  const finishSequenceRef = useRef(0)
 
   const totalRemainingSeconds = Math.ceil(remainingTime / 1000)
 
@@ -73,44 +110,119 @@ function App(): React.JSX.Element {
     .filter(Boolean)
     .join(' ')
 
-  const handleStart = (): void => {
-    start(selectedDuration)
-  }
+  useEffect(() => {
+    const previousStatus = previousStatusRef.current
 
-  const handlePauseOrResume = (): void => {
-    if (status === 'running') {
-      pause()
-      return
+    if (
+      previousStatus !== 'finished' &&
+      status === 'finished'
+    ) {
+      stopTickSound()
+
+      const sequenceId = finishSequenceRef.current + 1
+      finishSequenceRef.current = sequenceId
+
+      void fadeOutBackgroundMusic(700).then(() => {
+        const sequenceIsStillValid =
+          finishSequenceRef.current === sequenceId
+
+        if (
+          sequenceIsStillValid &&
+          finishSoundEnabled &&
+          finishSound
+        ) {
+          void playFinishSound()
+        }
+      })
     }
 
-    if (status === 'paused') {
-      resume()
-    }
-  }
+    previousStatusRef.current = status
+  }, [
+    fadeOutBackgroundMusic,
+    finishSound,
+    finishSoundEnabled,
+    playFinishSound,
+    status,
+    stopTickSound
+  ])
 
-  const handleReset = (): void => {
-    stopTickSound()
-    reset(selectedDuration)
-  }
+  useEffect(() => {
+    if (!backgroundMusicEnabled) {
+      stopBackgroundMusic()
+    }
+  }, [backgroundMusicEnabled, stopBackgroundMusic])
+
+  useEffect(() => {
+    if (!finishSoundEnabled) {
+      stopFinishSound()
+    }
+  }, [finishSoundEnabled, stopFinishSound])
 
   const handleMinutesChange = (
-    event: React.ChangeEvent<HTMLInputElement>
+    event: ChangeEvent<HTMLInputElement>
   ): void => {
     const nextValue = Number(event.target.value)
 
-    setMinutes(Number.isFinite(nextValue) ? Math.max(0, nextValue) : 0)
+    setMinutes(
+      Number.isFinite(nextValue)
+        ? Math.max(0, Math.floor(nextValue))
+        : 0
+    )
   }
 
   const handleSecondsChange = (
-    event: React.ChangeEvent<HTMLInputElement>
+    event: ChangeEvent<HTMLInputElement>
   ): void => {
     const nextValue = Number(event.target.value)
 
     setSeconds(
       Number.isFinite(nextValue)
-        ? Math.min(59, Math.max(0, nextValue))
+        ? Math.min(59, Math.max(0, Math.floor(nextValue)))
         : 0
     )
+  }
+
+  const handleStart = (): void => {
+    if (selectedDuration <= 0) {
+      return
+    }
+
+    finishSequenceRef.current += 1
+
+    stopTickSound()
+    stopFinishSound()
+    stopBackgroundMusic()
+
+    start(selectedDuration)
+
+    if (backgroundMusicEnabled && backgroundMusic) {
+      void playBackgroundMusic()
+    }
+  }
+
+  const handlePauseOrResume = (): void => {
+    if (status === 'running') {
+      pause()
+      pauseBackgroundMusic()
+      return
+    }
+
+    if (status === 'paused') {
+      resume()
+
+      if (backgroundMusicEnabled && backgroundMusic) {
+        void playBackgroundMusic()
+      }
+    }
+  }
+
+  const handleReset = (): void => {
+    finishSequenceRef.current += 1
+
+    stopTickSound()
+    stopBackgroundMusic()
+    stopFinishSound()
+    reset(selectedDuration)
   }
 
   const handleSelectBackground = async (): Promise<void> => {
@@ -128,10 +240,7 @@ function App(): React.JSX.Element {
       setBackgroundName(selectedImage.name)
     } catch (error) {
       console.error('Không thể chọn background:', error)
-
-      setBackgroundError(
-        'Không thể mở hoặc đọc ảnh background.'
-      )
+      setBackgroundError('Không thể mở hoặc đọc ảnh background.')
     }
   }
 
@@ -157,10 +266,7 @@ function App(): React.JSX.Element {
       setTickSoundName(selectedAudio.name)
     } catch (error) {
       console.error('Không thể chọn tick sound:', error)
-
-      setAudioError(
-        'Không thể mở hoặc đọc file âm thanh tick-tock.'
-      )
+      setAudioError('Không thể mở hoặc đọc file âm thanh tick-tock.')
     }
   }
 
@@ -169,6 +275,60 @@ function App(): React.JSX.Element {
     setTickSound(null)
     setTickSoundName('')
     setAudioError('')
+  }
+
+  const handleSelectBackgroundMusic = async (): Promise<void> => {
+    try {
+      setMusicError('')
+
+      const selectedAudio =
+        await window.countdownAPI.selectAudioFile()
+
+      if (!selectedAudio) {
+        return
+      }
+
+      stopBackgroundMusic()
+      setBackgroundMusic(selectedAudio.dataUrl)
+      setBackgroundMusicName(selectedAudio.name)
+    } catch (error) {
+      console.error('Không thể chọn nhạc nền:', error)
+      setMusicError('Không thể mở hoặc đọc file nhạc nền.')
+    }
+  }
+
+  const handleRemoveBackgroundMusic = (): void => {
+    stopBackgroundMusic()
+    setBackgroundMusic(null)
+    setBackgroundMusicName('')
+    setMusicError('')
+  }
+
+  const handleSelectFinishSound = async (): Promise<void> => {
+    try {
+      setFinishSoundError('')
+
+      const selectedAudio =
+        await window.countdownAPI.selectAudioFile()
+
+      if (!selectedAudio) {
+        return
+      }
+
+      stopFinishSound()
+      setFinishSound(selectedAudio.dataUrl)
+      setFinishSoundName(selectedAudio.name)
+    } catch (error) {
+      console.error('Không thể chọn âm báo hết giờ:', error)
+      setFinishSoundError('Không thể mở hoặc đọc âm báo hết giờ.')
+    }
+  }
+
+  const handleRemoveFinishSound = (): void => {
+    stopFinishSound()
+    setFinishSound(null)
+    setFinishSoundName('')
+    setFinishSoundError('')
   }
 
   return (
@@ -196,6 +356,7 @@ function App(): React.JSX.Element {
             backgroundColor: `rgb(0 0 0 / ${backgroundDarkness}%)`
           }}
         />
+
         <div className={countdownClassName}>
           {formatCountdown(remainingTime)}
         </div>
@@ -212,7 +373,9 @@ function App(): React.JSX.Element {
         <header className="control-header">
           <div>
             <h1>Visual Countdown</h1>
-            <p>Ứng dụng đếm ngược cho sự kiện và trình chiếu.</p>
+            <p>
+              Ứng dụng đếm ngược cho sự kiện và trình chiếu.
+            </p>
           </div>
 
           <span className={`status-badge status-${status}`}>
@@ -277,7 +440,6 @@ function App(): React.JSX.Element {
 
           <div className="selected-background">
             <span>Ảnh hiện tại</span>
-
             <strong title={backgroundName}>
               {backgroundName || 'Chưa chọn ảnh'}
             </strong>
@@ -285,7 +447,10 @@ function App(): React.JSX.Element {
 
           {backgroundImage && (
             <div className="background-thumbnail">
-              <img src={backgroundImage} alt="Ảnh background đã chọn" />
+              <img
+                src={backgroundImage}
+                alt="Ảnh background đã chọn"
+              />
             </div>
           )}
 
@@ -294,7 +459,6 @@ function App(): React.JSX.Element {
               <label htmlFor="background-darkness">
                 Độ tối
               </label>
-
               <span>{backgroundDarkness}%</span>
             </div>
 
@@ -316,7 +480,6 @@ function App(): React.JSX.Element {
               <label htmlFor="background-blur">
                 Độ mờ
               </label>
-
               <span>{backgroundBlur}px</span>
             </div>
 
@@ -334,9 +497,7 @@ function App(): React.JSX.Element {
           </div>
 
           {backgroundError && (
-            <p className="setting-error">
-              {backgroundError}
-            </p>
+            <p className="setting-error">{backgroundError}</p>
           )}
         </section>
 
@@ -352,7 +513,6 @@ function App(): React.JSX.Element {
                   setTickEnabled(event.target.checked)
                 }}
               />
-
               <span className="switch-slider" />
             </label>
           </div>
@@ -380,7 +540,6 @@ function App(): React.JSX.Element {
           <div className="selected-audio">
             <div className="audio-file-information">
               <span>File hiện tại</span>
-
               <strong title={tickSoundName}>
                 {tickSoundName || 'Chưa chọn âm thanh'}
               </strong>
@@ -402,7 +561,6 @@ function App(): React.JSX.Element {
               <label htmlFor="tick-volume">
                 Âm lượng
               </label>
-
               <span>{tickVolume}%</span>
             </div>
 
@@ -424,9 +582,185 @@ function App(): React.JSX.Element {
           </p>
 
           {audioError && (
-            <p className="setting-error">
-              {audioError}
-            </p>
+            <p className="setting-error">{audioError}</p>
+          )}
+        </section>
+
+        <section className="setting-section">
+          <div className="section-title-row">
+            <h2>Nhạc nền</h2>
+
+            <label className="switch-control">
+              <input
+                type="checkbox"
+                checked={backgroundMusicEnabled}
+                onChange={(event) => {
+                  setBackgroundMusicEnabled(event.target.checked)
+                }}
+              />
+              <span className="switch-slider" />
+            </label>
+          </div>
+
+          <div className="audio-actions audio-actions-three">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={handleSelectBackgroundMusic}
+            >
+              Chọn nhạc
+            </button>
+
+            <button
+              type="button"
+              disabled={!backgroundMusic}
+              onClick={() => {
+                void previewBackgroundMusic()
+              }}
+            >
+              Nghe thử
+            </button>
+
+            <button
+              type="button"
+              disabled={!backgroundMusic}
+              onClick={stopBackgroundMusic}
+            >
+              Dừng
+            </button>
+          </div>
+
+          <div className="selected-audio">
+            <div className="audio-file-information">
+              <span>File hiện tại</span>
+              <strong title={backgroundMusicName}>
+                {backgroundMusicName || 'Chưa chọn nhạc nền'}
+              </strong>
+            </div>
+
+            {backgroundMusic && (
+              <button
+                type="button"
+                className="small-remove-button"
+                onClick={handleRemoveBackgroundMusic}
+              >
+                Xóa
+              </button>
+            )}
+          </div>
+
+          <div className="range-setting">
+            <div className="range-header">
+              <label htmlFor="background-music-volume">
+                Âm lượng
+              </label>
+              <span>{backgroundMusicVolume}%</span>
+            </div>
+
+            <input
+              id="background-music-volume"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={backgroundMusicVolume}
+              onChange={(event) => {
+                setBackgroundMusicVolume(Number(event.target.value))
+              }}
+            />
+          </div>
+
+          <p className="setting-description">
+            Nhạc nền phát lặp trong khi đếm ngược và nhỏ dần khi hết giờ.
+          </p>
+
+          {musicError && (
+            <p className="setting-error">{musicError}</p>
+          )}
+        </section>
+
+        <section className="setting-section">
+          <div className="section-title-row">
+            <h2>Âm báo hết giờ</h2>
+
+            <label className="switch-control">
+              <input
+                type="checkbox"
+                checked={finishSoundEnabled}
+                onChange={(event) => {
+                  setFinishSoundEnabled(event.target.checked)
+                }}
+              />
+              <span className="switch-slider" />
+            </label>
+          </div>
+
+          <div className="audio-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={handleSelectFinishSound}
+            >
+              Chọn âm báo
+            </button>
+
+            <button
+              type="button"
+              disabled={!finishSound}
+              onClick={() => {
+                void previewFinishSound()
+              }}
+            >
+              Nghe thử
+            </button>
+          </div>
+
+          <div className="selected-audio">
+            <div className="audio-file-information">
+              <span>File hiện tại</span>
+              <strong title={finishSoundName}>
+                {finishSoundName || 'Chưa chọn âm báo'}
+              </strong>
+            </div>
+
+            {finishSound && (
+              <button
+                type="button"
+                className="small-remove-button"
+                onClick={handleRemoveFinishSound}
+              >
+                Xóa
+              </button>
+            )}
+          </div>
+
+          <div className="range-setting">
+            <div className="range-header">
+              <label htmlFor="finish-sound-volume">
+                Âm lượng
+              </label>
+              <span>{finishSoundVolume}%</span>
+            </div>
+
+            <input
+              id="finish-sound-volume"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={finishSoundVolume}
+              onChange={(event) => {
+                setFinishSoundVolume(Number(event.target.value))
+              }}
+            />
+          </div>
+
+          <p className="setting-description">
+            Âm báo phát một lần sau khi đồng hồ về 00:00.
+          </p>
+
+          {finishSoundError && (
+            <p className="setting-error">{finishSoundError}</p>
           )}
         </section>
 

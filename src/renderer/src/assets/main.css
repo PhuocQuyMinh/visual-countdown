@@ -849,3 +849,7 @@ input:disabled {
   font-size: 11px;
   line-height: 1.5;
 }
+
+.audio-actions-three {
+  grid-template-columns: minmax(0, 1fr) 78px 62px;
+}
