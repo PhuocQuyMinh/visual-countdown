@@ -419,3 +419,433 @@ input:disabled {
     transform: scale(1.06);
   }
 }
+
+.background-image {
+  position: absolute;
+  inset: -25px;
+  z-index: 0;
+  width: calc(100% + 50px);
+  height: calc(100% + 50px);
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  transition:
+    filter 200ms ease,
+    transform 200ms ease;
+}
+
+.background-darkness {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: background-color 200ms ease;
+}
+
+.background-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.secondary-button {
+  border-color: rgb(255 198 51 / 30%);
+  color: #ffda72;
+  background: rgb(255 184 28 / 9%);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: rgb(255 184 28 / 15%);
+}
+
+.selected-background {
+  display: grid;
+  gap: 5px;
+  margin-top: 13px;
+  padding: 12px 14px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.selected-background span {
+  color: rgb(255 255 255 / 45%);
+  font-size: 11px;
+}
+
+.selected-background strong {
+  overflow: hidden;
+  color: rgb(255 255 255 / 82%);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-thumbnail {
+  height: 110px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 12px;
+  background: rgb(0 0 0 / 25%);
+}
+
+.background-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.range-setting {
+  margin-top: 17px;
+}
+
+.range-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.range-header label {
+  color: rgb(255 255 255 / 58%);
+  font-size: 12px;
+}
+
+.range-header span {
+  min-width: 42px;
+  color: #ffd66a;
+  font-size: 12px;
+  text-align: right;
+}
+
+.range-setting input[type='range'] {
+  width: 100%;
+  height: 5px;
+  margin: 0;
+  border-radius: 999px;
+  outline: none;
+  background: rgb(255 255 255 / 12%);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.range-setting input[type='range']::-webkit-slider-thumb {
+  width: 17px;
+  height: 17px;
+  border: 3px solid #151724;
+  border-radius: 50%;
+  background: #ffd45d;
+  box-shadow: 0 0 12px rgb(255 195 45 / 45%);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.setting-error {
+  margin: 13px 0 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 80 80 / 22%);
+  border-radius: 9px;
+  color: #ffaaaa;
+  background: rgb(255 50 50 / 8%);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.background-image {
+  position: absolute;
+  inset: -25px;
+  z-index: 0;
+  width: calc(100% + 50px);
+  height: calc(100% + 50px);
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  transition:
+    filter 200ms ease,
+    transform 200ms ease;
+}
+
+.background-darkness {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: background-color 200ms ease;
+}
+
+.background-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.secondary-button {
+  border-color: rgb(255 198 51 / 30%);
+  color: #ffda72;
+  background: rgb(255 184 28 / 9%);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: rgb(255 184 28 / 15%);
+}
+
+.selected-background {
+  display: grid;
+  gap: 5px;
+  margin-top: 13px;
+  padding: 12px 14px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.selected-background span {
+  color: rgb(255 255 255 / 45%);
+  font-size: 11px;
+}
+
+.selected-background strong {
+  overflow: hidden;
+  color: rgb(255 255 255 / 82%);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-thumbnail {
+  height: 110px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 12px;
+  background: rgb(0 0 0 / 25%);
+}
+
+.background-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.range-setting {
+  margin-top: 17px;
+}
+
+.range-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.range-header label {
+  color: rgb(255 255 255 / 58%);
+  font-size: 12px;
+}
+
+.range-header span {
+  min-width: 42px;
+  color: #ffd66a;
+  font-size: 12px;
+  text-align: right;
+}
+
+.range-setting input[type='range'] {
+  width: 100%;
+  height: 5px;
+  margin: 0;
+  border-radius: 999px;
+  outline: none;
+  background: rgb(255 255 255 / 12%);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.range-setting input[type='range']::-webkit-slider-thumb {
+  width: 17px;
+  height: 17px;
+  border: 3px solid #151724;
+  border-radius: 50%;
+  background: #ffd45d;
+  box-shadow: 0 0 12px rgb(255 195 45 / 45%);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.setting-error {
+  margin: 13px 0 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 80 80 / 22%);
+  border-radius: 9px;
+  color: #ffaaaa;
+  background: rgb(255 50 50 / 8%);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.section-title-row h2 {
+  margin-bottom: 0;
+}
+
+.switch-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 42px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.switch-control input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.switch-slider {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 9%);
+  transition:
+    background 180ms ease,
+    border-color 180ms ease;
+}
+
+.switch-slider::before {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  content: '';
+  background: rgb(255 255 255 / 68%);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  transition:
+    transform 180ms ease,
+    background 180ms ease;
+}
+
+.switch-control input:checked+.switch-slider {
+  border-color: rgb(255 199 55 / 45%);
+  background: linear-gradient(135deg, #ffca3a, #ff9416);
+}
+
+.switch-control input:checked+.switch-slider::before {
+  background: #ffffff;
+  transform: translateX(18px);
+}
+
+.audio-actions {
+  display: grid;
+  grid-template-columns: 1fr 100px;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.selected-audio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.audio-file-information {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.audio-file-information span {
+  color: rgb(255 255 255 / 43%);
+  font-size: 11px;
+}
+
+.audio-file-information strong {
+  overflow: hidden;
+  color: rgb(255 255 255 / 82%);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.small-remove-button {
+  width: auto;
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border-color: rgb(255 80 80 / 20%);
+  color: #ff9e9e;
+  background: rgb(255 50 50 / 7%);
+  font-size: 11px;
+}
+
+.small-remove-button:hover:not(:disabled) {
+  background: rgb(255 50 50 / 14%);
+}
+
+.number-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.number-setting>label {
+  color: rgb(255 255 255 / 58%);
+  font-size: 12px;
+}
+
+.number-setting-input {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 5%);
+}
+
+.number-setting-input input {
+  width: 72px;
+  padding: 9px 8px;
+  border: 0;
+  outline: none;
+  color: #ffffff;
+  background: transparent;
+  text-align: right;
+}
+
+.number-setting-input span {
+  padding: 0 10px 0 4px;
+  color: rgb(255 255 255 / 45%);
+  font-size: 11px;
+}
+
+.setting-description {
+  margin: 12px 0 0;
+  color: rgb(255 255 255 / 38%);
+  font-size: 11px;
+  line-height: 1.5;
+}

@@ -27,7 +27,7 @@ export function useCountdown({
   const animationFrameRef = useRef<number | null>(null)
   const hasFinishedRef = useRef(false)
 
-  const updateRemainingTime = useCallback(
+const updateRemainingTime = useCallback(
   function updateTimer(): void {
     if (endTimestampRef.current === null) {
       return
